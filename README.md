@@ -1,14 +1,16 @@
 # bb-plugins
 
-Yasser's custom bb plugins. Each plugin lives in `plugins/<name>/` with its own
+Alex Abashev's bb plugins. Each plugin lives in `plugins/<name>/` with its own
 `package.json`, and `.bb/plugins.json` indexes them.
 
 | Plugin | What it does |
 | --- | --- |
-| [checklist](plugins/checklist) | A live per-thread checklist the agent keeps with `todo_write`. |
-| [marmalade](plugins/marmalade) | Orange theme: always-visible scrollbars, system/JetBrains Mono fonts, roomier spacing; configurable. |
-| [gitlab-mr-status](plugins/gitlab-mr-status) | GitLab merge request status for each thread: composer bar, context card, thread-row badge, `bb merge-request`. |
-| [claude-profiles](plugins/claude-profiles) | Several Claude Code accounts (config dirs, setup-tokens, Console API keys): a default per project, an override per thread. Formerly claude-accounts. |
+| [claude-profiles-2](plugins/claude-profiles-2) | Several Claude Code accounts (config dirs, setup-tokens, Console API keys): a default per project, an override per thread, and each account in bb's Provider usage card. |
+
+This repository started as a fork of
+[YasserRabee/bb-plugins](https://github.com/YasserRabee/bb-plugins).
+`claude-profiles-2` continues Yasser Rabee's `claude-profiles` plugin under a
+new id. It conflicts with the original: enable only one of them.
 
 ## Work on a plugin
 
@@ -32,7 +34,7 @@ Then add `{ "name": "<name>", "source": "./plugins/<name>" }` to
 ## Install
 
 ```sh
-bb plugin install git:https://github.com/YasserRabee/bb-plugins.git@master --plugin checklist
+bb plugin install git:https://github.com/abashev/bb-plugins.git@master --plugin claude-profiles-2
 ```
 
 ## License

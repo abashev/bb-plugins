@@ -1,23 +1,11 @@
 {
   "$schema": "https://getbb.app/schemas/plugins.schema.json",
   "schemaVersion": 1,
-  "name": "yasser-bb-plugins",
+  "name": "abashev-bb-plugins",
   "plugins": [
     {
-      "name": "checklist",
-      "source": "./plugins/checklist"
-    },
-    {
-      "name": "gitlab-mr-status",
-      "source": "./plugins/gitlab-mr-status"
-    },
-    {
-      "name": "marmalade",
-      "source": "./plugins/marmalade"
-    },
-    {
-      "name": "claude-profiles",
-      "source": "./plugins/claude-profiles"
+      "name": "claude-profiles-2",
+      "source": "./plugins/claude-profiles-2"
     }
   ]
 }
