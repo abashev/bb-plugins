@@ -1,8 +1,7 @@
 import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { checkpoint, DEFAULT_INTERVAL, humanMessages, intervalSchema, stateSchema, type State } from "./counting";
-import { autoModel, createRoutes, endpoint } from "./routes";
+import { autoModel, createRoutes } from "./routes";
 import { preferenceContract, sourceContract, sourceId, type ProviderPreference } from "./contracts";
-import { z } from "zod";
 import { createTitleService } from "./title-service";
 import { createTitleContext, titleMessages } from "./title-context";
 
@@ -10,23 +9,13 @@ const PAGE_SIZE = 100;
 const THREAD_PREFIX = "thread:";
 /** kv: { [providerId]: modelId } for milestone checks; a missing key means Auto. */
 const PREFERRED_KEY = "preferredModels";
+const SOURCE_KEY = "modelSource";
+const INTERVAL_KEY = "interval";
 /** How long the first check waits for bb's first title. */
 const FIRST_TITLE_WAIT_MS = 10_000;
 
 export default function plugin(bb: BbPluginApi) {
   const pluginId = bb.pluginId;
-  const settings = bb.settings.define({
-    modelSource: { type: "string", label: "Model source ID", description: "Use the live picker below or run bb auto-title-aa sources.", default: "automatic", experimental_schema: sourceId },
-    customUrl: { type: "string", label: "Custom chat completions URL", default: "", experimental_schema: z.string().refine((value) => { try { return !value || !!endpoint(value); } catch { return false; } }, "Use HTTPS, or HTTP on localhost, without credentials, a query, or a fragment") },
-    customModel: { type: "string", label: "Custom model", default: "" },
-    customApiKey: { type: "string", label: "Custom API key", secret: true },
-    interval: {
-      type: "number",
-      label: "Human messages per title check",
-      default: DEFAULT_INTERVAL,
-      experimental_schema: intervalSchema,
-    },
-  });
   const controller = new AbortController();
   const { signal } = controller;
   const pending = new Map<string, Promise<unknown>>();
@@ -35,7 +24,15 @@ export default function plugin(bb: BbPluginApi) {
   const loadedAt = Date.now();
   const isNew = (thread: { createdAt: number }) => thread.createdAt >= loadedAt;
   const readPreferred = async () => (await kv.get<Record<string, string>>(PREFERRED_KEY)) ?? {};
-  const routes = createRoutes(bb, () => settings.get(), async (providerId) => (await readPreferred())[providerId]);
+  const readSource = async () => {
+    const stored = sourceId.safeParse(await kv.get(SOURCE_KEY));
+    return stored.success ? stored.data : "automatic";
+  };
+  const readInterval = async () => {
+    const stored = intervalSchema.safeParse(await kv.get(INTERVAL_KEY));
+    return stored.success ? stored.data : DEFAULT_INTERVAL;
+  };
+  const routes = createRoutes(bb, async () => ({ modelSource: await readSource() }), async (providerId) => (await readPreferred())[providerId]);
   const titleService = createTitleService(bb, signal, routes.complete);
   bb.experimental_aiServices.register(titleService.declaration);
 
@@ -141,7 +138,7 @@ export default function plugin(bb: BbPluginApi) {
     if (!force && stored?.titlePolicy === 3 && through !== undefined && through <= stored.sequence) return null;
     const current = await threads.get({ threadId, signal });
     if (current.originPluginId === pluginId) return null;
-    const { interval } = await settings.get();
+    const interval = await readInterval();
     // A thread started after this load is counted from zero, so its first
     // message is a milestone; older threads are baselined without a check.
     const previous: State | undefined = stored ?? (isNew(current) ? { sequence: 0, count: 0, milestone: 0, interval, titlePolicy: 3 } : undefined);
@@ -177,8 +174,14 @@ export default function plugin(bb: BbPluginApi) {
   }
   async function selectSource(source: string) {
     if (!(await listSources()).some(({ id }) => id === source)) throw new PluginCliError("Unknown model source; refresh the list of sources");
-    await settings.experimental_set({ modelSource: source });
+    await kv.set(SOURCE_KEY, source);
     return { selected: source };
+  }
+  async function saveInterval(interval: number) {
+    const parsed = intervalSchema.max(1000).safeParse(interval);
+    if (!parsed.success) throw new PluginCliError("The interval must be a whole number of messages from 1 to 1000");
+    await kv.set(INTERVAL_KEY, parsed.data);
+    return { interval: parsed.data };
   }
   /** Each available provider with its catalog, what Auto picks, and the preference. */
   async function listPreferences(): Promise<ProviderPreference[]> {
@@ -212,8 +215,10 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.rpc.register(sourceContract, {
-    "sources.list": async () => ({ selected: (await settings.get()).modelSource, choices: await listSources() }),
+    "sources.list": async () => ({ selected: await readSource(), choices: await listSources() }),
     "sources.set": ({ source }) => selectSource(source),
+    "interval.get": async () => ({ interval: await readInterval() }),
+    "interval.set": ({ interval }) => saveInterval(interval),
   });
 
   bb.cli.register(defineCli({
@@ -223,7 +228,7 @@ export default function plugin(bb: BbPluginApi) {
       sources: cliCommand({
         summary: "List available model sources and readiness",
         async run() {
-          const { modelSource } = await settings.get();
+          const modelSource = await readSource();
           const choices = await listSources();
           return { exitCode: 0, stdout: choices.map(({ id, name, status }) => `${id === modelSource ? "*" : " "} ${id} — ${name}${status.ready ? "" : " (not ready)"}${"message" in status && status.message ? `: ${status.message}` : ""}`).join("\n") + "\n" };
         },
@@ -235,6 +240,16 @@ export default function plugin(bb: BbPluginApi) {
           const modelSource = input.positionals.source;
           await selectSource(modelSource);
           return { exitCode: 0, stdout: `Model source: ${modelSource}\n` };
+        },
+      }),
+      interval: cliCommand({
+        summary: "Show or set how many human messages pass between title checks",
+        positionals: [{ name: "count", description: "Messages per check after the first one (1–1000)", required: false }],
+        async run(input) {
+          const count = input.positionals.count;
+          if (count === undefined) return { exitCode: 0, stdout: `${await readInterval()}\n` };
+          const { interval } = await saveInterval(Number(count));
+          return { exitCode: 0, stdout: `Interval: ${interval}\n` };
         },
       }),
       models: cliCommand({

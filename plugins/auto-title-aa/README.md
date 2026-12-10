@@ -5,18 +5,20 @@ Keep the title that still fits. Auto Title AA rechecks a BB thread after its fir
 A fork of [Auto Title](https://github.com/steveafrost/bb-plugin-auto-title) by Steve Frost (MIT), 0.4.0 at `1d29268`. What differs:
 
 - **Preferred model per provider.** Settings list every available provider with its models. **Auto** keeps the original rule, the first model named haiku, mini, flash, nano or small. A model the thread's machine does not list falls back to Auto.
-- **Thread provider first.** In Automatic, title checks try the thread's provider before your endpoint, BB Cloud and AI plugins. The helper is an ordinary hidden thread, so a profiles plugin gives it the thread's account. First titles keep the original order.
+- **Thread provider first.** In Automatic, title checks try the thread's provider before BB Cloud and AI plugins. The helper is an ordinary hidden thread, so a profiles plugin gives it the thread's account. First titles keep the original order.
+- **No custom endpoint.** The OpenAI-compatible endpoint route and its URL, model and API key settings are gone; providers, BB Cloud and AI plugins cover it.
 - **First check after the first message.** Checks run at 1, 10, 20… human messages instead of 10, 20…, so bb's quick first title is soon replaced by one from the thread's provider. The check waits up to ten seconds for bb's first title so it does not race it. Threads that existed before the plugin loaded are baselined as before.
 
 ## Set up
 
-1. Install Auto Title AA and open **Settings → Plugins → Auto Title AA**. Keep **Model source** on Automatic or pick one, set a **Preferred model** per provider if Auto is not what you want, and optionally change the interval.
+1. Install Auto Title AA and open **Settings → Plugins → Auto Title AA**. Under **Configuration**, keep **Model source** on Automatic or pick one, set how many human messages pass between checks, and pick a **Preferred model** per provider if Auto is not what you want.
 2. To let Auto Title AA recognize BB’s machine-written titles, choose it under **Settings → AI services → Thread titles**. Leave commit messages and voice on their existing services.
 
 ```sh
 bb settings ai-services set thread-title auto-title --plugin auto-title-aa
 bb auto-title-aa sources
 bb auto-title-aa source <source-id>
+bb auto-title-aa interval [count]
 bb auto-title-aa models
 bb auto-title-aa model <provider-id> <model-id|auto>
 bb auto-title-aa retitle <thread-id>
@@ -26,12 +28,11 @@ The last command explicitly replaces a title, even a protected one, and resumes 
 
 ## Model sources
 
-**Automatic** tries these routes in order. Unavailable routes, errors, and unusable verdicts fall through. Choose a specific source to use only that route. For a title check (a milestone or a CLI retitle) the thread provider (4) comes first; a new thread's first title uses 1–3 only.
+**Automatic** tries these routes in order. Unavailable routes, errors, and unusable verdicts fall through. Choose a specific source to use only that route. For a title check (a milestone or a CLI retitle) the thread provider (3) comes first; a new thread's first title uses 1–2 only.
 
-1. **Custom endpoint**: enter the full OpenAI-compatible chat completions URL, model name, and optional API key in plugin settings. HTTPS is required except on localhost. The secret key stays in BB’s server-side secret settings. Anthropic Messages is not supported as a custom wire format.
-2. **BB Cloud**: uses your signed-in BB account with Cloud AI enabled and consumes its AI budget.
-3. **Installed AI plugins**: discovers compatible RPCs, skips Auto Title AA itself, and uses BB’s Automatic order for providers with a registered title service. Other compatible providers are sorted by plugin ID. The picker displays readiness reported by BB; RPC-only providers are listed when their methods are discoverable.
-4. **Thread provider**: uses the preferred model, or Auto's small model, in a short hidden helper on the thread’s provider and host. The helper is linked to the thread as its lifecycle owner, so Claude Profiles AA runs it on the thread's Claude account. It needs a host-backed target and a listed small model. The helper has no parent notifications and is stopped and deleted afterward. Providers can bill this like any other session. Automatic only starts a helper when the provider offers automatic permissions. Explicitly choosing Thread provider allows its normal permission mode; a provider can still expose tools.
+1. **BB Cloud**: uses your signed-in BB account with Cloud AI enabled and consumes its AI budget.
+2. **Installed AI plugins**: discovers compatible RPCs, skips Auto Title AA itself, and uses BB’s Automatic order for providers with a registered title service. Other compatible providers are sorted by plugin ID. The picker displays readiness reported by BB; RPC-only providers are listed when their methods are discoverable.
+3. **Thread provider**: uses the preferred model, or Auto's small model, in a short hidden helper on the thread’s provider and host. The helper is linked to the thread as its lifecycle owner, so Claude Profiles AA runs it on the thread's Claude account. It needs a host-backed target and a listed small model. The helper has no parent notifications and is stopped and deleted afterward. Providers can bill this like any other session. Automatic only starts a helper when the provider offers automatic permissions. Explicitly choosing Thread provider allows its normal permission mode; a provider can still expose tools.
 
 BB gives a title-service call five seconds and does not pass a thread ID. Auto Title AA budgets 3.8 seconds for first-title inference and never starts a provider helper there. If no fast route answers, it returns shortened task text; later milestones can improve it. A failed milestone or built-in regeneration keeps the current title.
 

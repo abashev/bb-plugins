@@ -1,7 +1,7 @@
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 
-export const sourceId = z.string().regex(/^(?:automatic|custom|cloud|provider|plugin:[a-z0-9_-]+)$/);
+export const sourceId = z.string().regex(/^(?:automatic|cloud|provider|plugin:[a-z0-9_-]+)$/);
 export const sourceContract = defineRpcContract({
   "sources.list": {
     input: z.null(),
@@ -9,6 +9,8 @@ export const sourceContract = defineRpcContract({
     output: z.object({ selected: z.string(), choices: z.array(z.object({ id: z.string(), name: z.string(), status: z.object({ ready: z.boolean(), message: z.string().optional() }) })) }),
   },
   "sources.set": { input: z.object({ source: sourceId }), output: z.object({ selected: z.string() }) },
+  "interval.get": { input: z.null(), output: z.object({ interval: z.number().int().positive() }) },
+  "interval.set": { input: z.object({ interval: z.number().int().positive().max(1000) }), output: z.object({ interval: z.number().int().positive() }) },
 });
 
 const providerPreference = z.object({

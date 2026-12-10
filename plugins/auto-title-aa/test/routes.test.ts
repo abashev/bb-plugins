@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDecision } from "../model";
-import { autoModel, createRoutes, customCompletion, endpoint, helperEffort, type ModelSettings } from "../routes";
+import { autoModel, createRoutes, helperEffort, type ModelSettings } from "../routes";
 
 const replace = '{"verdict":"replace","title":"A new goal"}';
 const signal = () => new AbortController().signal;
@@ -30,13 +30,12 @@ function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: strin
     threads: { spawn, stop, delete: remove, get: async () => ({ status: "idle", deletedAt: null }), output: async () => ({ output: replace }) },
   };
   const api = { pluginId: "auto-title", sdk, log: { info: vi.fn(), warn: vi.fn() } } as unknown as BbPluginApi;
-  const routes = createRoutes(api, async () => ({ modelSource: "automatic", customUrl: "", customModel: "", ...settings }), async () => options.preferred);
+  const routes = createRoutes(api, async () => ({ modelSource: "automatic", ...settings }), async () => options.preferred);
   return { routes, calls, callRpc, spawn, stop, remove };
 }
 
-it("tries custom, Cloud, and ranked ready plugins in order, skipping self and failures", async () => {
-  const f = fixture({ customUrl: "https://example.com/v1/chat/completions", customModel: "tiny" });
-  vi.stubGlobal("fetch", vi.fn(async () => { f.calls.push("custom"); throw new Error("unreachable"); }));
+it("tries Cloud and ranked ready plugins in order, skipping self and failures", async () => {
+  const f = fixture();
   f.callRpc.mockImplementation(async ({ pluginId, method }) => {
     f.calls.push(`${pluginId}/${method}`);
     if (pluginId === "bb-account") return { status: 503, body: { text: "" } };
@@ -44,7 +43,7 @@ it("tries custom, Cloud, and ranked ready plugins in order, skipping self and fa
     return { text: pluginId === "faster" ? "bad verdict" : replace };
   });
   expect(await f.routes.complete(input, signal(), target)).toMatchObject({ verdict: "replace" });
-  expect(f.calls).toEqual(["custom", "bb-account/bb-account.v1.fetch", "faster/models.list", "faster/chat.complete", "slower/models.list", "slower/chat.complete"]);
+  expect(f.calls).toEqual(["bb-account/bb-account.v1.fetch", "faster/models.list", "faster/chat.complete", "slower/models.list", "slower/chat.complete"]);
   expect((await f.routes.choices(signal())).map(({ id }) => id)).not.toContain("plugin:auto-title");
   expect(f.spawn).not.toHaveBeenCalled();
 });
@@ -81,24 +80,13 @@ it("does not elevate a helper to full permissions in Automatic", async () => {
   expect(f.spawn).not.toHaveBeenCalled();
 });
 
-it("validates custom URLs and never includes API keys or remote error bodies in failures", async () => {
-  expect(endpoint("http://localhost:8012/v1/chat/completions").hostname).toBe("localhost");
-  for (const url of ["http://example.com/", "https://user:fake-key@example.com", "https://example.com/?key=fake-key", "file:///tmp/x"]) expect(() => endpoint(url)).toThrow(/^Enter an HTTPS/);
-  const config = { modelSource: "custom", customUrl: "https://example.com/v1/chat/completions", customApiKey: "fake-key", customModel: "tiny" };
-  const respond = vi.fn(async () => new Response(JSON.stringify({ choices: [{ message: { content: replace } }] })));
-  expect(await customCompletion(config, input, signal(), respond)).toBe(replace);
-  expect(respond).toHaveBeenCalledWith(expect.any(URL), expect.objectContaining({ redirect: "error", headers: expect.objectContaining({ authorization: "Bearer fake-key" }) }));
-  await expect(customCompletion(config, input, signal(), async () => { throw new Error("leaked fake-key"); })).rejects.toThrow(/^Custom completion failed$/);
-});
-
 it("accepts one wrapped verdict but not multiple objects or loose prose", () => {
   expect(parseDecision(`Result:\n\`\`\`json\n${replace}\n\`\`\``)).toMatchObject({ verdict: "replace" });
   for (const raw of ["Looks fine", `${replace}\n${replace}`, '{"verdict":"replace"}', '{"verdict":"replace","title":""}']) expect(() => parseDecision(raw)).toThrow();
 });
 
 it("sends milestone checks to the thread's provider first in Automatic, and first titles never", async () => {
-  const f = fixture({ customUrl: "https://example.com/v1/chat/completions", customModel: "tiny" }, { modes: ["auto"] });
-  vi.stubGlobal("fetch", vi.fn(async () => { f.calls.push("custom"); throw new Error("unreachable"); }));
+  const f = fixture({}, { modes: ["auto"] });
   expect(await f.routes.complete(input, signal(), target)).toMatchObject({ verdict: "replace" });
   expect(f.calls).toEqual(["provider"]);
   expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: "test-mini", permissionMode: "auto", reasoningLevel: "low" }));
@@ -106,13 +94,13 @@ it("sends milestone checks to the thread's provider first in Automatic, and firs
   // A first title has no thread: the old order, no helper.
   f.calls.length = 0;
   expect(await f.routes.complete(input, signal())).toMatchObject({ verdict: "replace" });
-  expect(f.calls).toEqual(["custom", "bb-account/bb-account.v1.fetch"]);
+  expect(f.calls).toEqual(["bb-account/bb-account.v1.fetch"]);
 
   // A helper that cannot start falls through to the other routes.
   f.spawn.mockRejectedValueOnce(new Error("no session"));
   f.calls.length = 0;
   expect(await f.routes.complete(input, signal(), target)).toMatchObject({ verdict: "replace" });
-  expect(f.calls).toEqual(["custom", "bb-account/bb-account.v1.fetch"]);
+  expect(f.calls).toEqual(["bb-account/bb-account.v1.fetch"]);
 });
 
 it("runs the preferred model when the thread's machine lists it, else Auto", async () => {

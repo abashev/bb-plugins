@@ -6,10 +6,10 @@ A fork of Steve Frost's Auto Title. Title checks run on the thread's own provide
 
 ## Getting started
 
-1. Open **Settings → Plugins → Auto Title AA**. Keep the model source on **Automatic**, pick a **Preferred model** for each provider if Auto is not what you want, and optionally change the ten-message interval.
+1. Open **Settings → Plugins → Auto Title AA**. Under **Configuration**, keep the model source on **Automatic**, optionally change the ten-message interval, and pick a **Preferred model** for each provider if Auto is not what you want.
 2. Under **Settings → AI services**, choose **Auto Title AA** for thread titles. This lets the plugin recognize first titles and new titles written by BB’s **Regenerate title** action.
 
-For a title check, Automatic starts with a short hidden helper on the thread's own provider, then tries your custom OpenAI-compatible endpoint, BB Cloud, and installed plugins that publish compatible completion RPCs. A new thread's first title skips the helper. Auto picks the provider's first small model (haiku, mini, flash, nano or small). Model calls use that source's billing or quota.
+For a title check, Automatic starts with a short hidden helper on the thread's own provider, then tries BB Cloud and installed plugins that publish compatible completion RPCs. A new thread's first title skips the helper. Auto picks the provider's first small model (haiku, mini, flash, nano or small). Model calls use that source's billing or quota.
 
 ## What gets renamed
 

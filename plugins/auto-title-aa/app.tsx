@@ -1,87 +1,121 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { definePluginApp, useRpc } from "@get-bb/plugin-sdk/app";
 import type { preferenceContract, ProviderPreference, sourceContract } from "./contracts";
+import { Button } from "./components/ui/button";
+import { Icon } from "./components/ui/icon";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./components/ui/select";
+import { SETTINGS_INLINE_SELECT_CLASS, SettingsList, SettingsListItem, SettingsListMessage } from "./components/ui/settings-section";
+import { cn } from "./lib/utils";
 
-const AUTO = "";
-const selectStyle = { color: "inherit", background: "var(--background)", border: "1px solid var(--border)", borderRadius: 6, padding: 8 };
-const linkStyle = { justifySelf: "start", padding: "4px 0", textDecoration: "underline" } as const;
+// Radix Select needs a non-empty value; no provider lists a model with this id.
+const AUTO = "__auto__";
+const INTERVALS = [1, 3, 5, 10, 15, 20, 30, 50];
 
-type Sources = { selected: string; choices: { id: string; name: string; status: { ready: boolean; message?: string } }[] };
+type Source = { id: string; name: string; status: { ready: boolean; message?: string } };
+type Loaded = { selected: string; sources: Source[]; interval: number; providers: ProviderPreference[] };
 
-function ModelPicker() {
-  const rpc = useRpc<typeof sourceContract>();
-  const [data, setData] = useState<Sources>();
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function refresh() {
-    setError("");
-    try { setData(await rpc.call("sources.list", null)); } catch { setError("Could not load model sources."); }
-  }
-  useEffect(() => { void refresh(); }, []);
-  async function save(source: string) {
-    setBusy(true);
-    setError("");
-    try {
-      const result = await rpc.call("sources.set", { source });
-      setData((current) => current && { ...current, selected: result.selected });
-    } catch { setError("Could not save the model source. Refresh the list and try again."); }
-    finally { setBusy(false); }
-  }
-  const selected = data?.choices.find((choice) => choice.id === data.selected);
-  return <div style={{ display: "grid", gap: 8, maxWidth: 420 }}>
-    <label htmlFor="auto-title-source">Model source</label>
-    <select id="auto-title-source" value={data?.selected ?? ""} disabled={!data || busy} onChange={(event) => void save(event.target.value)}
-      style={selectStyle}>
-      {!data && <option value="">Loading sources…</option>}
-      {data && !selected && <option value={data.selected}>Unavailable source</option>}
-      {data?.choices.map(({ id, name, status }) => <option key={id} value={id}>{name}{status.ready ? "" : " (not ready)"}</option>)}
-    </select>
-    {selected?.status.message && <div>{selected.status.message}</div>}
-    {error && <div role="alert">{error}</div>}
-    <button type="button" onClick={() => void refresh()} disabled={busy} style={linkStyle}>Refresh sources</button>
-  </div>;
+function InlineSelect({ label, value, onChange, children }: { label: string; value: string; onChange: (value: string) => void; children: ReactNode }) {
+  return <Select value={value} onValueChange={onChange}>
+    <SelectTrigger className={SETTINGS_INLINE_SELECT_CLASS} aria-label={label}><SelectValue /></SelectTrigger>
+    <SelectContent align="end">{children}</SelectContent>
+  </Select>;
 }
 
-function PreferredModels() {
-  const rpc = useRpc<typeof preferenceContract>();
-  const [providers, setProviders] = useState<ProviderPreference[]>();
+function Configuration() {
+  const sources = useRpc<typeof sourceContract>();
+  const preferences = useRpc<typeof preferenceContract>();
+  const [data, setData] = useState<Loaded>();
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function refresh() {
-    setError("");
-    try { setProviders((await rpc.call("preferences.list", null)).providers); } catch { setError("Could not load providers."); }
-  }
-  useEffect(() => { void refresh(); }, []);
-  async function save(providerId: string, value: string) {
-    setBusy(true);
+
+  async function load() {
+    setLoading(true);
     setError("");
     try {
-      const { preferred } = await rpc.call("preferences.set", { providerId, modelId: value === AUTO ? null : value });
-      setProviders((current) => current?.map((provider) => provider.id === providerId ? { ...provider, preferred } : provider));
-    } catch { setError("Could not save the model. Refresh the list and try again."); }
-    finally { setBusy(false); }
+      const [list, interval, models] = await Promise.all([
+        sources.call("sources.list", null),
+        sources.call("interval.get", null),
+        preferences.call("preferences.list", null),
+      ]);
+      setData({ selected: list.selected, sources: list.choices, interval: interval.interval, providers: models.providers });
+    } catch { setError("Could not load the settings. Refresh to try again."); }
+    finally { setLoading(false); }
   }
-  return <div style={{ display: "grid", gap: 12, maxWidth: 420 }}>
-    {!providers && !error && <div>Loading providers…</div>}
-    {providers?.length === 0 && <div>No provider is available.</div>}
-    {providers?.map((provider) => {
-      const listed = provider.preferred === null || provider.models.some((model) => model.id === provider.preferred);
-      return <div key={provider.id} style={{ display: "grid", gap: 4 }}>
-        <label htmlFor={`auto-title-model-${provider.id}`}>{provider.name}</label>
-        <select id={`auto-title-model-${provider.id}`} value={provider.preferred ?? AUTO} disabled={busy} onChange={(event) => void save(provider.id, event.target.value)} style={selectStyle}>
-          <option value={AUTO}>Auto — {provider.auto ?? "no small model"}</option>
-          {!listed && <option value={provider.preferred!}>{provider.preferred} (not listed)</option>}
-          {provider.models.map(({ id, name }) => <option key={id} value={id}>{name === id ? id : `${name} (${id})`}</option>)}
-        </select>
-        {provider.error && <div>{provider.error}</div>}
-      </div>;
-    })}
-    {error && <div role="alert">{error}</div>}
-    <button type="button" onClick={() => void refresh()} disabled={busy} style={linkStyle}>Refresh providers</button>
-  </div>;
+  useEffect(() => { void load(); }, []);
+
+  async function save(work: () => Promise<(current: Loaded) => Loaded>) {
+    setError("");
+    try {
+      const update = await work();
+      setData((current) => current && update(current));
+    } catch { setError("Could not save the change. Refresh and try again."); }
+  }
+  const setSource = (source: string) => save(async () => {
+    const { selected } = await sources.call("sources.set", { source });
+    return (current) => ({ ...current, selected });
+  });
+  const setInterval = (value: string) => save(async () => {
+    const { interval } = await sources.call("interval.set", { interval: Number(value) });
+    return (current) => ({ ...current, interval });
+  });
+  const setModel = (providerId: string, value: string) => save(async () => {
+    const { preferred } = await preferences.call("preferences.set", { providerId, modelId: value === AUTO ? null : value });
+    return (current) => ({ ...current, providers: current.providers.map((provider) => provider.id === providerId ? { ...provider, preferred } : provider) });
+  });
+
+  const refresh = <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading}>
+    <Icon name="auto-title-aa/refresh" className={cn(loading && "animate-spin")} aria-hidden />
+    Refresh
+  </Button>;
+
+  if (!data) {
+    return <SettingsList>
+      {error ? <SettingsListItem title="Settings" error={error} control={refresh} /> : <SettingsListMessage>Loading settings…</SettingsListMessage>}
+    </SettingsList>;
+  }
+  const source = data.sources.find(({ id }) => id === data.selected);
+  const intervals = INTERVALS.includes(data.interval) ? INTERVALS : [...INTERVALS, data.interval].sort((a, b) => a - b);
+  return <SettingsList dividers={false}>
+    {error && <SettingsListMessage tone="error">{error}</SettingsListMessage>}
+    <SettingsListItem
+      title="Model source"
+      description="Title checks try the thread's own provider first, then BB Cloud and installed AI plugins. A new thread's first title skips the thread provider."
+      error={source && !source.status.ready ? source.status.message ?? "Not ready" : undefined}
+      control={<InlineSelect label="Model source" value={data.selected} onChange={(value) => void setSource(value)}>
+        {!source && <SelectItem value={data.selected}>Unavailable source</SelectItem>}
+        {data.sources.map(({ id, name, status }) => <SelectItem key={id} value={id}>{name}{status.ready ? "" : " (not ready)"}</SelectItem>)}
+      </InlineSelect>}
+    />
+    <SettingsListItem
+      title="Human messages per title check"
+      description="The first check runs after the first message, then one every this many."
+      control={<InlineSelect label="Human messages per title check" value={String(data.interval)} onChange={(value) => void setInterval(value)}>
+        {intervals.map((count) => <SelectItem key={count} value={String(count)}>{count}</SelectItem>)}
+      </InlineSelect>}
+    />
+    <SettingsListItem
+      title="Preferred model"
+      description="The model title checks use on each provider. Auto picks the first small model: haiku, mini, flash, nano or small."
+      control={refresh}
+    >
+      {data.providers.length === 0 && <SettingsListMessage>No provider is available.</SettingsListMessage>}
+      {data.providers.map((provider) => {
+        const listed = provider.preferred === null || provider.models.some(({ id }) => id === provider.preferred);
+        return <SettingsListItem
+          key={provider.id}
+          title={provider.name}
+          error={provider.error}
+          control={<InlineSelect label={`${provider.name} model`} value={provider.preferred ?? AUTO} onChange={(value) => void setModel(provider.id, value)}>
+            <SelectItem value={AUTO}>Auto — {provider.auto === null ? "no small model" : provider.models.find(({ id }) => id === provider.auto)?.name ?? provider.auto}</SelectItem>
+            {!listed && <SelectItem value={provider.preferred!}>{provider.preferred} (not listed)</SelectItem>}
+            {provider.models.map(({ id, name }) => <SelectItem key={id} value={id}>{name}</SelectItem>)}
+          </InlineSelect>}
+        />;
+      })}
+    </SettingsListItem>
+  </SettingsList>;
 }
 
 export default definePluginApp((app) => {
-  app.slots.settingsSection({ id: "model-source", title: "Title model", description: "Title checks try the thread's own provider first, then your endpoint, BB Cloud and installed AI plugins. A new thread's first title skips the thread provider.", component: ModelPicker });
-  app.slots.settingsSection({ id: "preferred-models", title: "Preferred model", description: "The model title checks use on each provider. Auto picks the first small model (haiku, mini, flash, nano or small). A model the thread's machine does not list falls back to Auto.", component: PreferredModels });
+  app.slots.settingsSection({ id: "configuration", title: "Configuration", component: Configuration });
 });

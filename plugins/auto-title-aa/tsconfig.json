@@ -5,10 +5,27 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "bundler",
-    "lib": ["ES2022", "DOM"],
-    "types": ["node"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
+    "types": [
+      "node"
+    ],
     "noEmit": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "@/*": [
+        "./*"
+      ]
+    }
   },
-  "include": ["*.ts", "*.tsx", "test"]
+  "include": [
+    "*.ts",
+    "*.tsx",
+    "components",
+    "lib",
+    "hooks",
+    "test"
+  ]
 }

@@ -96,6 +96,21 @@ describe("Auto Title", () => {
     expect(await f.bb.storage.kv.get(key)).toMatchObject({ count: 1, milestone: 1, title: { lastMachineTitle: "Garden irrigation plan", protected: false } });
   });
 
+  it("keeps the model source and interval in plugin storage, editable from RPC and CLI", async () => {
+    const f = await fixture();
+    const rpc = (method: string, input: unknown) => f.harness.behavior.callRpc(method, input) as Promise<any>;
+    expect(await rpc("interval.get", null)).toEqual({ interval: 10 });
+    expect((await f.harness.behavior.runCli(["interval", "15"])).stdout).toBe("Interval: 15\n");
+    expect((await f.harness.behavior.runCli(["interval"])).stdout).toBe("15\n");
+    expect((await f.harness.behavior.runCli(["interval", "0"])).exitCode).not.toBe(0);
+    await expect(rpc("sources.set", { source: "custom" })).rejects.toThrow();
+    const config = vi.mocked(createRoutes).mock.lastCall![1]!;
+    expect(await config()).toEqual({ modelSource: "automatic" });
+    await f.bb.storage.kv.set("modelSource", "provider");
+    expect(await config()).toEqual({ modelSource: "provider" });
+    expect(await rpc("sources.list", null)).toMatchObject({ selected: "provider" });
+  });
+
   it("stores a preferred model per available provider and hands it to the routes", async () => {
     const f = await fixture();
     const rpc = (method: string, input: unknown) => f.harness.behavior.callRpc(method, input) as Promise<any>;
@@ -126,9 +141,9 @@ describe("Auto Title", () => {
     expect(await f.bb.storage.kv.get(key)).toBeUndefined();
   });
 
-  it("keeps 0.3 settings and title records while defaulting the new source to Automatic", async () => {
+  it("keeps the interval and title records across a reload, with Automatic as the default source", async () => {
     const f = await fixture(requests(9), "Known title");
-    await f.harness.behavior.setSettings({ interval: 12 });
+    await f.harness.behavior.callRpc("interval.set", { interval: 12 });
     const record = { sequence: 9, count: 9, interval: 12, milestone: 0, titlePolicy: 3, title: { lastMachineTitle: "Known title", protected: false } };
     await f.bb.storage.kv.set(key, record);
     await f.reload();
@@ -193,7 +208,7 @@ describe("Auto Title", () => {
   it("rebases when the interval changes, without retitling an existing thread", async () => {
     const f = await fixture(requests(9));
     await f.reconcile();
-    await f.harness.behavior.setSettings({ interval: 5 });
+    await f.harness.behavior.callRpc("interval.set", { interval: 5 });
     await f.emit(9);
     expect(f.update).not.toHaveBeenCalled();
     f.rows.push(request(11));
@@ -344,7 +359,7 @@ describe("Auto Title", () => {
   });
 
   it("only imports public SDK modules", async () => {
-    const result = await experimental_scanPublicSdkOnly(process.cwd(), { allow: [/^vitest$/, /^react$/] });
+    const result = await experimental_scanPublicSdkOnly(process.cwd(), { allow: [/^vitest$/, /^react$/, /^react-dom$/, /^@radix-ui\/react-(select|slot)$/, /^class-variance-authority$/, /^clsx$/, /^tailwind-merge$/] });
     expect(result.violations).toEqual([]);
     expect(result.privateDependencies).toEqual([]);
   });

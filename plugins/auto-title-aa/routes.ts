@@ -9,31 +9,7 @@ const COMPLETION = z.object({ text: z.string() });
 const CATALOG = z.object({ models: z.array(z.object({ id: z.string().min(1), deprecated: z.boolean().optional(), reasoning: z.object({ supported: z.boolean(), canDisable: z.boolean() }).optional() })) });
 export const helperTitle = "Auto Title helper";
 export type Thread = Awaited<ReturnType<BbPluginApi["sdk"]["threads"]["get"]>>;
-export type ModelSettings = { modelSource: string; customUrl: string; customModel: string; customApiKey?: string };
-
-export function endpoint(value: string): URL {
-  try {
-    const url = new URL(value.trim());
-    const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-    if (url.username || url.password || url.hash || url.search || (url.protocol !== "https:" && !(local && url.protocol === "http:"))) throw new Error();
-    return url;
-  } catch { throw new Error("Enter an HTTPS chat completions URL (HTTP is allowed only on localhost) without credentials, query, or fragment"); }
-}
-
-export async function customCompletion(config: ModelSettings, prompt: string, signal: AbortSignal, fetcher = fetch) {
-  const url = endpoint(config.customUrl);
-  if (!config.customModel.trim()) throw new Error("Custom model is not configured");
-  try {
-    const response = await fetcher(url, {
-      method: "POST", redirect: "error", signal,
-      headers: { "content-type": "application/json", ...(config.customApiKey ? { authorization: `Bearer ${config.customApiKey}` } : {}) },
-      body: JSON.stringify({ model: config.customModel.trim(), messages: [{ role: "user", content: prompt }], max_tokens: 384 }),
-    });
-    if (!response.ok) throw new Error();
-    const result = z.object({ choices: z.array(z.object({ message: z.object({ content: z.string() }) })).min(1) }).parse(await response.json());
-    return result.choices[0]!.message.content;
-  } catch { throw new Error("Custom completion failed"); }
-}
+export type ModelSettings = { modelSource: string };
 
 async function bounded<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
   signal.throwIfAborted();
@@ -135,18 +111,13 @@ export function createRoutes(
   }
 
   async function choices(signal: AbortSignal) {
-    const [{ cloud, discovered }, settings] = await Promise.all([inventory(signal), config()]);
+    const { cloud, discovered } = await inventory(signal);
     return [
       { id: "automatic", name: "Automatic", status: { ready: true } },
-      { id: "custom", name: "Custom endpoint", status: { ready: configured(settings) } },
       { id: "cloud", name: "BB Cloud", status: cloud?.status ?? { ready: false, message: "Not available" } },
       ...discovered,
       { id: "provider", name: "Thread provider", status: { ready: true, message: "Milestones and CLI retitles only; provider permissions apply" } },
     ];
-  }
-
-  function configured(settings: ModelSettings) {
-    try { return !!settings.customModel.trim() && !!endpoint(settings.customUrl); } catch { return false; }
   }
 
   async function complete(input: string, callerSignal: AbortSignal, thread?: Thread) {
@@ -168,10 +139,6 @@ export function createRoutes(
     // through a profiles plugin, the account the thread itself runs on.
     if (thread && auto) {
       const decision = await attempt((budget) => helper(thread, prompt, budget, false), 30_000);
-      if (decision) return decision;
-    }
-    if ((auto || source === "custom") && configured(settings)) {
-      const decision = await attempt((budget) => customCompletion(settings, prompt, budget), thread ? 8_000 : auto ? 1_200 : 3_300);
       if (decision) return decision;
     }
     if (auto || source === "cloud" || source.startsWith("plugin:")) {
