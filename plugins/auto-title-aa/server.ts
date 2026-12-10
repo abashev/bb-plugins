@@ -12,7 +12,7 @@ const THREAD_PREFIX = "thread:";
 export default function plugin(bb: BbPluginApi) {
   const pluginId = bb.pluginId;
   const settings = bb.settings.define({
-    modelSource: { type: "string", label: "Model source ID", description: "Use the live picker below or run bb auto-title sources.", default: "automatic", experimental_schema: sourceId },
+    modelSource: { type: "string", label: "Model source ID", description: "Use the live picker below or run bb auto-title-aa sources.", default: "automatic", experimental_schema: sourceId },
     customUrl: { type: "string", label: "Custom chat completions URL", default: "", experimental_schema: z.string().refine((value) => { try { return !value || !!endpoint(value); } catch { return false; } }, "Use HTTPS, or HTTP on localhost, without credentials, a query, or a fragment") },
     customModel: { type: "string", label: "Custom model", default: "" },
     customApiKey: { type: "string", label: "Custom API key", secret: true },
@@ -168,7 +168,7 @@ export default function plugin(bb: BbPluginApi) {
   });
 
   bb.cli.register(defineCli({
-    name: "auto-title",
+    name: "auto-title-aa",
     summary: "Check and replace BB thread titles",
     commands: {
       sources: cliCommand({
@@ -181,7 +181,7 @@ export default function plugin(bb: BbPluginApi) {
       }),
       source: cliCommand({
         summary: "Select a model source from the live list",
-        positionals: [{ name: "source", description: "Source id from bb auto-title sources", required: true }],
+        positionals: [{ name: "source", description: "Source id from bb auto-title-aa sources", required: true }],
         async run(input) {
           const modelSource = input.positionals.source;
           await selectSource(modelSource);

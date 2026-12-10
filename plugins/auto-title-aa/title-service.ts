@@ -39,7 +39,7 @@ export function createTitleService(bb: BbPluginApi, lifetime: AbortSignal, compl
 
   const declaration: PluginAiServiceDeclaration = {
     id: "auto-title",
-    displayName: "Auto Title",
+    displayName: "Auto Title AA",
     async complete(prompt, { signal }) {
       if (!prompt.startsWith(HEADING)) throw new Error("Auto Title only handles BB thread-title prompts");
       const body = prompt.split("\nTask:\n", 2)[1] ?? "";
