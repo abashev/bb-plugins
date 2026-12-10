@@ -3,11 +3,12 @@ project, a personal one for another, and a switch per thread when you need it.
 
 ## What you get
 
-- **Settings → Claude profiles**: add accounts as a Claude config folder
-  (`~/.claude-work`), a `claude setup-token` token, or an Anthropic Console
-  API key. Each one shows, for every machine, whether Anthropic accepts its
-  login, and for config-folder logins the plan (Pro, Max) and how much of the
-  5-hour and weekly limits is used. The machine's own login is listed too.
+- **Settings → Plugins → Claude Profiles AA**: add accounts in a dialog as a
+  Claude config folder (`~/.claude-work`), a `claude setup-token` token, or an
+  Anthropic Console API key. Each one shows, for every machine, whether
+  Anthropic accepts its login, and for config-folder logins the plan (Pro, Max)
+  and how much of the 5-hour and weekly limits is used. The machine's own login
+  is listed too.
 - **Defaults**: one for all projects, one per project.
 - **New-thread picker**: choose a different account for the thread you are
   about to start, with each account's remaining 5-hour limit beside it, or

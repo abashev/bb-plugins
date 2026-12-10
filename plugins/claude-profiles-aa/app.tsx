@@ -34,8 +34,17 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Icon } from "@/components/ui/icon";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  SettingsList,
+  SettingsListAction,
+  SettingsListItem,
+  SettingsListMessage,
+} from "@/components/ui/settings-section";
+import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
@@ -135,6 +144,7 @@ function AccountSelect({
   defaultId,
   className,
   ariaLabel,
+  inline = false,
 }: {
   accounts: Accounts | null;
   value: string | null;
@@ -143,6 +153,8 @@ function AccountSelect({
   defaultId: string;
   className?: string;
   ariaLabel: string;
+  /** A borderless trigger for a settings row, like bb's inline selects. */
+  inline?: boolean;
 }) {
   const accountIds = [SYSTEM_PROFILE, ...(accounts?.profiles ?? []).map((p) => p.id)];
   // A removed default still gets its item, so null always has one.
@@ -160,14 +172,20 @@ function AccountSelect({
       <DropdownMenuTrigger
         aria-label={ariaLabel}
         className={cn(
-          "inline-flex h-8 min-w-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring",
+          inline
+            ? "inline-flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-transparent px-2 text-sm text-foreground outline-none transition-colors hover:bg-state-hover focus-visible:ring-1 focus-visible:ring-ring data-[state=open]:bg-state-hover"
+            : "inline-flex h-8 min-w-0 items-center gap-1 rounded-md border border-input bg-background px-2 text-sm text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring",
           className,
         )}
       >
         <span className="truncate">{current?.label}</span>
-        <Icon name="claude-profiles-aa/chevron-down" className="size-3 shrink-0 opacity-60" />
+        {inline ? (
+          <Icon name="ChevronDown" className="size-4 shrink-0 opacity-50" />
+        ) : (
+          <Icon name="claude-profiles-aa/chevron-down" className="size-3 shrink-0 opacity-60" />
+        )}
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" mobileTitle={ariaLabel}>
+      <DropdownMenuContent align={inline ? "end" : "start"} mobileTitle={ariaLabel}>
         {options.map((option) => (
           <DropdownMenuItem key={option.id ?? ""} onSelect={() => onChange(option.id)}>
             <Icon
@@ -334,39 +352,35 @@ function NewThreadAccountPicker() {
 
 // ---- Settings ---------------------------------------------------------------
 
-function HostChecks({ checks }: { checks: HostCheck[] }) {
+/** One machine's login for an account: status, machine, email and plan, then usage. */
+function HostCheckItem({ check, loginCommand }: { check: HostCheck; loginCommand: string | null }) {
+  const usage = (check.login?.usage ?? []).map((w) => usageLine(w));
+  const note = check.ok && check.login?.verified === "unknown" ? check.login.note : null;
+  const details = [...usage, note].filter(Boolean).join(" · ");
+  const failure = check.ok ? null : check.login?.verified === "rejected" ? `Revoked or expired: ${check.error}` : check.error;
   return (
-    <ul className="mt-1 space-y-0.5 text-xs">
-      {checks.map((check) => (
-        <li key={check.hostId} className="flex items-center gap-1.5">
-          <Icon
-            name={check.ok ? "CircleCheck" : "CircleAlert"}
-            className={cn("size-3.5", check.ok ? "text-muted-foreground" : "text-destructive")}
-          />
-          <span className="font-medium">{check.hostName}</span>
-          <span className="min-w-0 text-muted-foreground">
-            {check.ok
-              ? [check.email ?? "ready", check.login?.plan, ...(check.login?.usage ?? []).map((w) => usageLine(w))]
-                  .filter(Boolean)
-                  .join(" · ")
-              : check.login?.verified === "rejected"
-                ? `Revoked or expired: ${check.error}`
-                : check.error}
-            {check.ok && check.login?.verified === "unknown" && check.login.note ? ` (${check.login.note})` : null}
-          </span>
-        </li>
-      ))}
-    </ul>
+    <SettingsListItem
+      leading={
+        <Icon
+          name={check.ok ? "CircleCheck" : "CircleAlert"}
+          className={cn("size-3.5", check.ok ? "text-muted-foreground" : "text-destructive")}
+        />
+      }
+      title={check.hostName}
+      meta={check.ok ? [check.email ?? "ready", check.login?.plan ?? null] : []}
+      description={
+        check.ok
+          ? details || undefined
+          : loginCommand
+            ? <code className="font-mono">{loginCommand}</code>
+            : undefined
+      }
+      error={failure ?? undefined}
+    />
   );
 }
 
-function ProfileForm({
-  initial,
-  onDone,
-}: {
-  initial: Profile | null;
-  onDone: () => void;
-}) {
+function ProfileForm({ initial, onDone }: { initial: Profile | null; onDone: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [label, setLabel] = useState(initial?.label ?? "");
   const [configDir, setConfigDir] = useState(initial?.configDir ?? "");
@@ -376,9 +390,11 @@ function ProfileForm({
   // null: follow the default (resolve.ts showsUsage): shown unless a token or API key is stored.
   const [showUsage, setShowUsage] = useState<boolean | null>(initial?.showUsage ?? null);
   const willHaveToken = token.trim() !== "" || apiKey.trim() !== "" || (initial?.hasToken === true && !clearToken);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    setSaving(true);
     try {
       await rpc.call("accounts_save", {
         ...(initial ? { id: initial.id } : {}),
@@ -391,62 +407,94 @@ function ProfileForm({
       onDone();
     } catch (cause) {
       setError(message(cause));
+    } finally {
+      setSaving(false);
     }
   };
   return (
-    <form onSubmit={submit} className="space-y-2 rounded-lg border border-border p-3 text-sm">
-      <Field label="Name">
-        <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work" required />
-      </Field>
-      <Field label="Config dir (CLAUDE_CONFIG_DIR)" hint="On each machine that runs threads, e.g. ~/.claude-work. Leave empty for a token or API key only account.">
-        <Input value={configDir} onChange={(e) => setConfigDir(e.target.value)} placeholder="~/.claude-work" />
+    <form onSubmit={submit} className="space-y-4">
+      <DialogHeader>
+        <DialogTitle>{initial ? `Edit ${initial.label}` : "Add account"}</DialogTitle>
+        <DialogDescription>
+          A Claude config folder logged in with /login, a setup-token, or a Console API key.
+        </DialogDescription>
+      </DialogHeader>
+      <Field id="cp-label" label="Name">
+        <Input id="cp-label" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work" required />
       </Field>
       <Field
+        id="cp-config-dir"
+        label="Config folder (CLAUDE_CONFIG_DIR)"
+        hint="On each machine that runs threads, e.g. ~/.claude-work. Leave empty for a token or API key only account."
+      >
+        <Input id="cp-config-dir" value={configDir} onChange={(e) => setConfigDir(e.target.value)} placeholder="~/.claude-work" />
+      </Field>
+      <Field
+        id="cp-token"
         label="OAuth token (optional)"
         hint={initial?.hasToken && !initial.apiKey ? "A token is stored. Paste a new one to replace it." : "For a Pro/Max subscription: the sk-ant-oat01- token `claude setup-token` prints in the terminal (not the browser code). Stored on the bb server, never shown again."}
       >
-        <Input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+        <Input id="cp-token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
       </Field>
       <Field
+        id="cp-api-key"
         label="Console API key (optional, instead of a token)"
         hint={initial?.apiKey ? "An API key is stored. Paste a new one to replace it." : "Billed per token to a Console org: an sk-ant-api03- key from console.anthropic.com. Stored on the bb server, never shown again."}
       >
-        <Input type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+        <Input id="cp-api-key" type="password" autoComplete="off" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
       </Field>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="cp-show-usage" className="font-normal">Show in Provider usage</Label>
+        <Switch id="cp-show-usage" checked={showUsage ?? !willHaveToken} onCheckedChange={setShowUsage} />
+      </div>
       {initial?.hasToken ? (
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          <input type="checkbox" checked={clearToken} onChange={(e) => setClearToken(e.target.checked)} />
-          Remove the stored {initial.apiKey ? "API key" : "token"}
-        </label>
+        <div className="flex items-center gap-2">
+          <Checkbox id="cp-clear-token" checked={clearToken} onCheckedChange={(checked) => setClearToken(checked === true)} />
+          <Label htmlFor="cp-clear-token" className="font-normal">
+            Remove the stored {initial.apiKey ? "API key" : "token"}
+          </Label>
+        </div>
       ) : null}
-      <label className="flex items-center gap-2 text-xs text-muted-foreground">
-        <input type="checkbox" checked={showUsage ?? !willHaveToken} onChange={(e) => setShowUsage(e.target.checked)} />
-        Show in Provider usage
-      </label>
       {error !== null ? (
-        <p role="alert" className="text-xs text-destructive">
+        <p role="alert" className="text-sm text-destructive-text">
           {error}
         </p>
       ) : null}
-      <div className="flex justify-end gap-2">
-        <Button type="button" variant="ghost" size="sm" onClick={onDone}>
+      <DialogFooter>
+        <Button type="button" variant="ghost" onClick={onDone} disabled={saving}>
           Cancel
         </Button>
-        <Button type="submit" size="sm">
-          Save
+        <Button type="submit" disabled={saving}>
+          {saving ? "Saving…" : "Save"}
         </Button>
-      </div>
+      </DialogFooter>
     </form>
   );
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
   return (
-    <label className="block space-y-1">
-      <span className="text-xs font-medium">{label}</span>
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
       {children}
-      {hint ? <span className="block text-xs text-muted-foreground">{hint}</span> : null}
-    </label>
+      {hint ? <p className="text-xs leading-snug text-subtle-foreground/75">{hint}</p> : null}
+    </div>
+  );
+}
+
+function ProfileDialog({ editing, onClose }: { editing: Profile | "new" | null; onClose: () => void }) {
+  return (
+    <Dialog open={editing !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
+      <DialogContent>
+        {editing !== null ? (
+          <ProfileForm
+            key={editing === "new" ? "new" : editing.id}
+            initial={editing === "new" ? null : editing}
+            onDone={onClose}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -469,7 +517,7 @@ function IconAction({
   );
 }
 
-function ProfileRow({ profile, onEdit }: { profile: Profile; onEdit?: () => void }) {
+function ProfileItem({ profile, meta, onEdit }: { profile: Profile; meta: (string | null)[]; onEdit?: () => void }) {
   const rpc = useRpc<typeof rpcContract>();
   const [checks, setChecks] = useState<HostCheck[] | null>(null);
   const [checking, setChecking] = useState(false);
@@ -490,40 +538,40 @@ function ProfileRow({ profile, onEdit }: { profile: Profile; onEdit?: () => void
     const timer = setInterval(check, STATUS_TTL_MS);
     return () => clearInterval(timer);
   }, [check]);
-  const loginCommand = profile.configDir
-    ? `CLAUDE_CONFIG_DIR=${profile.configDir} claude   # then /login`
-    : null;
+  const loginCommand = profile.configDir ? `CLAUDE_CONFIG_DIR=${profile.configDir} claude   # then /login` : null;
   return (
-    <li className="py-2.5 text-sm">
-      <div className="flex items-center gap-2">
-        <span className="font-medium">{profile.label}</span>
-        <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-          {[profile.configDir, profile.hasToken ? (profile.apiKey ? "API key" : "token") : null].filter(Boolean).join(" + ")}
-        </span>
-        <IconAction tooltip="Check again" label={`Check ${profile.label} again`} onClick={check} disabled={checking}>
-          <Icon name="claude-profiles-aa/refresh" className={cn("size-4", checking && "animate-spin")} />
-        </IconAction>
-        {onEdit ? (
-          <>
-            <IconAction tooltip="Edit" label={`Edit ${profile.label}`} onClick={onEdit}>
-              <Icon name="claude-profiles-aa/edit" className="size-4" />
-            </IconAction>
-            <IconAction
-              tooltip="Delete"
-              label={`Delete ${profile.label}`}
-              className="text-muted-foreground hover:text-destructive"
-              onClick={() => void rpc.call("accounts_remove", { id: profile.id })}
-            >
-              <Icon name="Trash2" className="size-4" />
-            </IconAction>
-          </>
-        ) : null}
-      </div>
-      {checks !== null ? <HostChecks checks={checks} /> : null}
-      {checks?.some((c) => !c.ok) && loginCommand ? (
-        <code className="mt-1 block rounded bg-muted px-2 py-1 text-xs">{loginCommand}</code>
-      ) : null}
-    </li>
+    <SettingsListItem
+      title={profile.label}
+      meta={meta}
+      control={
+        <>
+          <IconAction tooltip="Check again" label={`Check ${profile.label} again`} onClick={check} disabled={checking}>
+            <Icon name="claude-profiles-aa/refresh" className={cn("size-4", checking && "animate-spin")} />
+          </IconAction>
+          {onEdit ? (
+            <>
+              <IconAction tooltip="Edit" label={`Edit ${profile.label}`} onClick={onEdit}>
+                <Icon name="claude-profiles-aa/edit" className="size-4" />
+              </IconAction>
+              <IconAction
+                tooltip="Delete"
+                label={`Delete ${profile.label}`}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={() => void rpc.call("accounts_remove", { id: profile.id })}
+              >
+                <Icon name="Trash2" className="size-4" />
+              </IconAction>
+            </>
+          ) : null}
+        </>
+      }
+    >
+      {checks === null ? (
+        <SettingsListMessage>Checking…</SettingsListMessage>
+      ) : (
+        checks.map((hostCheck) => <HostCheckItem key={hostCheck.hostId} check={hostCheck} loginCommand={loginCommand} />)
+      )}
+    </SettingsListItem>
   );
 }
 
@@ -539,6 +587,8 @@ function useProjects() {
   return projects;
 }
 
+const kindOf = (profile: Profile) => (profile.hasToken ? (profile.apiKey ? "API key" : "token") : null);
+
 function SettingsSection() {
   const { rpc, accounts, error } = useAccounts();
   const projects = useProjects();
@@ -547,78 +597,78 @@ function SettingsSection() {
     () => [...(accounts?.profiles ?? [])].sort((a, b) => a.label.localeCompare(b.label)),
     [accounts],
   );
-  if (error !== null) {
+  if (error !== null || accounts === null) {
     return (
-      <p role="alert" className="text-sm text-destructive">
-        {error}
-      </p>
+      <SettingsList>
+        <SettingsListMessage tone={error !== null ? "error" : "muted"}>{error ?? "Loading…"}</SettingsListMessage>
+      </SettingsList>
     );
   }
-  if (accounts === null) return <p className="text-sm text-muted-foreground">Loading…</p>;
   return (
-    <div className="space-y-5 text-sm">
-      <section>
-        <div className="mb-1 flex items-center justify-between">
-          <h3 className="font-medium">Accounts</h3>
-          {editing === null ? (
-            <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
-              <Icon name="Plus" /> Add account
-            </Button>
-          ) : null}
-        </div>
-        {editing !== null ? (
-          <ProfileForm initial={editing === "new" ? null : editing} onDone={() => setEditing(null)} />
-        ) : null}
-        <ul className="divide-y divide-border">
-          {/* The machine's own `claude /login`: checked like an account, but not editable here. */}
-          <ProfileRow profile={MACHINE_PROFILE} />
-          {sortedProfiles.map((profile) => (
-            <ProfileRow key={profile.id} profile={profile} onEdit={() => setEditing(profile)} />
-          ))}
-        </ul>
-      </section>
-      <section className="space-y-2">
-        <h3 className="font-medium">Defaults</h3>
-        <p className="text-xs text-muted-foreground">
-          A new thread is pinned to its account on its first run, so changing a default affects
-          only threads started afterwards.
-        </p>
-        <div className="flex items-center justify-between gap-3">
-          <span>All projects</span>
-          <AccountSelect
-            ariaLabel="Global default account"
-            accounts={accounts}
-            value={accounts.globalDefault}
-            defaultId={SYSTEM_PROFILE}
-            onChange={(profileId) => void rpc.call("accounts_set_default", { projectId: null, profileId })}
+    <div className="space-y-6">
+      <SettingsList
+        title="Accounts"
+        description="Claude Code logins this bb can use, checked on every machine that runs threads."
+        dividers={false}
+      >
+        {/* The machine's own `claude /login`: checked like an account, but not editable here. */}
+        <ProfileItem profile={MACHINE_PROFILE} meta={["Claude Code's own login"]} />
+        {sortedProfiles.map((profile) => (
+          <ProfileItem
+            key={profile.id}
+            profile={profile}
+            meta={[profile.configDir, kindOf(profile)]}
+            onEdit={() => setEditing(profile)}
           />
-        </div>
-        {projects.map((project) => (
-          <div key={project.id} className="flex items-center justify-between gap-3">
-            <span className="min-w-0 truncate">{project.name}</span>
-            <AccountSelect
-              ariaLabel={`Default account for ${project.name}`}
-              accounts={accounts}
-              value={accounts.projectDefaults[project.id] ?? null}
-              defaultId={accounts.globalDefault ?? SYSTEM_PROFILE}
-              onChange={(profileId) =>
-                void rpc.call("accounts_set_default", { projectId: project.id, profileId })
-              }
-            />
-          </div>
         ))}
-      </section>
+        <SettingsListAction onClick={() => setEditing("new")}>Add account</SettingsListAction>
+      </SettingsList>
+      <SettingsList
+        title="Defaults"
+        description="A new thread is pinned to its account on its first run, so changing a default affects only threads started afterwards."
+        dividers={false}
+      >
+        <SettingsListItem
+          title="All projects"
+          control={
+            <AccountSelect
+              inline
+              ariaLabel="Global default account"
+              accounts={accounts}
+              value={accounts.globalDefault}
+              defaultId={SYSTEM_PROFILE}
+              onChange={(profileId) => void rpc.call("accounts_set_default", { projectId: null, profileId })}
+            />
+          }
+        >
+          {projects.length === 0
+            ? undefined
+            : projects.map((project) => (
+                <SettingsListItem
+                  key={project.id}
+                  title={project.name}
+                  control={
+                    <AccountSelect
+                      inline
+                      ariaLabel={`Default account for ${project.name}`}
+                      accounts={accounts}
+                      value={accounts.projectDefaults[project.id] ?? null}
+                      defaultId={accounts.globalDefault ?? SYSTEM_PROFILE}
+                      onChange={(profileId) => void rpc.call("accounts_set_default", { projectId: project.id, profileId })}
+                    />
+                  }
+                />
+              ))}
+        </SettingsListItem>
+      </SettingsList>
+      <ProfileDialog editing={editing} onClose={() => setEditing(null)} />
     </div>
   );
 }
 
 export default definePluginApp((app) => {
-  app.slots.settingsSection({
-    id: "accounts",
-    title: "Claude profiles",
-    description: "Claude Code accounts, and which one each project uses by default.",
-    component: SettingsSection,
-  });
+  // bb heads the plugin's settings with "Configuration" itself.
+  app.slots.settingsSection({ id: "accounts", component: SettingsSection });
   app.slots.experimental_appOverlay({ id: "switch-consent", component: SwitchConsentDialog });
   app.slots.experimental_threadInfoRow({
     id: "claude-account",
