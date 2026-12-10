@@ -1,4 +1,4 @@
-// bb-plugin-claude-profiles-2 — the host entry. Runs on the machine that runs a
+// bb-plugin-claude-profiles-aa — the host entry. Runs on the machine that runs a
 // thread, so config dirs, token files, and transcripts are touched on the
 // right disk even for enrolled remote machines.
 import { execFile } from "node:child_process";

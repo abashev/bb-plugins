@@ -1,8 +1,9 @@
-// bb-plugin-claude-profiles-2 — run Claude Code threads on different accounts.
+// bb-plugin-claude-profiles-aa — run Claude Code threads on different accounts.
 // A profile is a CLAUDE_CONFIG_DIR, a `claude setup-token` token or a Console
 // API key, or a config dir plus one of those.
-// Each thread is pinned to one profile on its first run (new-thread pick →
-// fork source → project default → global default → the machine's own login)
+// Each thread is pinned to one profile on its first run (fork source → a
+// helper's owner thread → new-thread pick → project default → global default →
+// the machine's own login)
 // and the env resolver hands that profile to every Claude Code command.
 // Switching a started thread copies its transcript to the new account first,
 // and only with the user's consent.
@@ -49,7 +50,7 @@ export const PENDING_TTL_MS = 2 * 60_000;
 /** A cached login status is refreshed after this long, and only while someone watches it. */
 export const STATUS_TTL_MS = 3 * 60_000;
 /** Realtime channel; any change to profiles, defaults, or a thread's pick. */
-export const ACCOUNTS_CHANGED = "claude-profiles-2-changed";
+export const ACCOUNTS_CHANGED = "claude-profiles-aa-changed";
 
 const profileChoiceSchema = z.union([profileIdSchema, z.literal(SYSTEM_PROFILE)]);
 const hostCheckSchema = z.object({
@@ -181,8 +182,20 @@ export default async function plugin(bb: BbPluginApi) {
     return pending.expiresAt > Date.now() ? pending.profileId : null;
   }
 
+  // One first-run pin per thread at a time: a thread's own run and a helper
+  // resolving its owner can ask together, and only one may take the pick.
+  const pinning = new Map<string, Promise<ThreadChoice>>();
+
   /** The thread's pinned profile, pinning it now on its first run. */
-  async function choiceFor(threadId: string, projectId: string | null): Promise<ThreadChoice> {
+  function choiceFor(threadId: string, projectId: string | null, depth = 0): Promise<ThreadChoice> {
+    const running = pinning.get(threadId);
+    if (running !== undefined) return running;
+    const pin = pinFirstRun(threadId, projectId, depth).finally(() => pinning.delete(threadId));
+    pinning.set(threadId, pin);
+    return pin;
+  }
+
+  async function pinFirstRun(threadId: string, projectId: string | null, depth: number): Promise<ThreadChoice> {
     const existing = await readChoice(threadId);
     if (existing !== null) return existing;
     const thread = await bb.sdk.threads.get({ threadId });
@@ -190,7 +203,15 @@ export default async function plugin(bb: BbPluginApi) {
     // A fork resumes its source's transcript, which lives in the source's account.
     const source = thread.sourceThreadId ? await readChoice(thread.sourceThreadId) : null;
     if (source !== null) inherited = { profileId: source.profileId, source: "fork" };
-    else {
+    else if (thread.lifecycleOwnerThreadId) {
+      // A helper a plugin starts for a thread (Auto Title's title check, say)
+      // runs on that thread's account, and never takes a new-thread pick.
+      const owner = await ownerChoice(thread.lifecycleOwnerThreadId, depth);
+      if (owner !== null) {
+        inherited = { profileId: owner.profileId, source: "owner" };
+        bb.log.info(`helper ${threadId} uses ${owner.profileId} from owner ${thread.lifecycleOwnerThreadId}`);
+      }
+    } else {
       const pending = await takePending(thread.projectId);
       if (pending !== null) inherited = { profileId: pending, source: "new-thread" };
     }
@@ -203,6 +224,20 @@ export default async function plugin(bb: BbPluginApi) {
     );
     await writeChoice(threadId, choice);
     return choice;
+  }
+
+  /**
+   * The owner's account for its helper. An owner on Claude Code that has not
+   * run yet is pinned now, the way its own first run would pin it; an owner on
+   * another provider has no account, so the helper gets the defaults.
+   */
+  async function ownerChoice(ownerId: string, depth: number): Promise<ThreadChoice | null> {
+    const pinned = await readChoice(ownerId);
+    if (pinned !== null) return pinned;
+    if (depth >= 4) return null;
+    const owner = await bb.sdk.threads.get({ threadId: ownerId }).catch(() => null);
+    if (owner === null || owner.providerId !== PROVIDER_ID) return null;
+    return choiceFor(ownerId, owner.projectId, depth + 1);
   }
 
   async function homeOf(hostId: string): Promise<string> {
@@ -238,7 +273,7 @@ export default async function plugin(bb: BbPluginApi) {
     const reason = `Claude account: ${profile?.label ?? profileId}`;
     if (profile === null) {
       // A deleted profile must not silently fall back to another login.
-      return [{ name: "BB_CLAUDE_CODE_EXECUTABLE", value: `/claude-profiles-2/missing-profile/${profileId}`, reason }];
+      return [{ name: "BB_CLAUDE_CODE_EXECUTABLE", value: `/claude-profiles-aa/missing-profile/${profileId}`, reason }];
     }
     const entries: ExperimentalPluginProviderEnvEntry[] = [];
     const configDir = await configDirOn(hostId, profile);
@@ -249,7 +284,7 @@ export default async function plugin(bb: BbPluginApi) {
         wrapperPath = await wrapperOn(hostId, profile);
       } catch (cause) {
         bb.log.warn(`token wrapper for ${profileId} on ${hostId} unavailable: ${errorText(cause)}`);
-        wrapperPath = `/claude-profiles-2/token-unavailable/${profileId}`;
+        wrapperPath = `/claude-profiles-aa/token-unavailable/${profileId}`;
       }
       entries.push({ name: "BB_CLAUDE_CODE_EXECUTABLE", value: wrapperPath, reason });
     }
@@ -532,7 +567,7 @@ export default async function plugin(bb: BbPluginApi) {
     {
       experimental_discoverable: true,
       experimental_description:
-        "Claude Profiles 2 accounts for bb's Provider usage card: plan and 5h, weekly and per-model limits per account and machine.",
+        "Claude Profiles AA accounts for bb's Provider usage card: plan and 5h, weekly and per-model limits per account and machine.",
     },
   );
 
@@ -592,7 +627,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   bb.cli.register(
     defineCli({
-      name: "claude-profiles-2",
+      name: "claude-profiles-aa",
       summary: "Choose which Claude Code account each project and thread uses",
       commands: {
         list: cliCommand({
@@ -655,11 +690,11 @@ export default async function plugin(bb: BbPluginApi) {
           async run({ positionals }) {
             const state = positionals.state;
             if (state !== "on" && state !== "off") {
-              throw new PluginCliError(`expected on or off, got "${state}"`, { code: "invalid_state", hint: "Run `bb claude-profiles-2 show-usage <id> on`." });
+              throw new PluginCliError(`expected on or off, got "${state}"`, { code: "invalid_state", hint: "Run `bb claude-profiles-aa show-usage <id> on`." });
             }
             const profile = await findProfile(positionals.id);
             if (profile === null) {
-              throw new PluginCliError(`no account "${positionals.id}"`, { code: "account_not_found", hint: "Run `bb claude-profiles-2 list`." });
+              throw new PluginCliError(`no account "${positionals.id}"`, { code: "account_not_found", hint: "Run `bb claude-profiles-aa list`." });
             }
             await saveProfile({ id: profile.id, label: profile.label, configDir: profile.configDir, showUsage: state === "on" });
             return { exitCode: 0, stdout: `${profile.id}: ${state === "on" ? "shown in" : "hidden from"} Provider usage\n` };
@@ -672,7 +707,7 @@ export default async function plugin(bb: BbPluginApi) {
             if (!(await removeProfile(positionals.id))) {
               throw new PluginCliError(`no account "${positionals.id}"`, {
                 code: "account_not_found",
-                hint: "Run `bb claude-profiles-2 list`.",
+                hint: "Run `bb claude-profiles-aa list`.",
               });
             }
             return { exitCode: 0, stdout: `removed ${positionals.id}\n` };
@@ -706,7 +741,7 @@ export default async function plugin(bb: BbPluginApi) {
           async run({ positionals, options }) {
             const account = positionals.account;
             if (account !== "none" && account !== SYSTEM_PROFILE && (await findProfile(account)) === null) {
-              throw new PluginCliError(`no account "${account}"`, { code: "account_not_found", hint: "Run `bb claude-profiles-2 list`." });
+              throw new PluginCliError(`no account "${account}"`, { code: "account_not_found", hint: "Run `bb claude-profiles-aa list`." });
             }
             await setDefault(options.project ?? null, account === "none" ? null : account);
             return { exitCode: 0, stdout: `default ${options.project ? `for ${options.project}` : "(global)"}: ${account}\n` };

@@ -80,7 +80,7 @@ export function normalizeApiKey(raw: string): string {
 export const threadChoiceSchema = z.object({
   profileId: z.string(),
   // Where the pinned value came from, for display.
-  source: z.enum(["thread", "new-thread", "fork", "project", "global", "system"]),
+  source: z.enum(["thread", "new-thread", "fork", "owner", "project", "global", "system"]),
 });
 export type ThreadChoice = z.infer<typeof threadChoiceSchema>;
 
@@ -92,7 +92,7 @@ export interface Defaults {
 /** First run of a thread: the account it gets pinned to. */
 export function initialChoice(
   defaults: Defaults,
-  inherited: { profileId: string; source: "new-thread" | "fork" } | null,
+  inherited: { profileId: string; source: "new-thread" | "fork" | "owner" } | null,
 ): ThreadChoice {
   if (inherited !== null) return inherited;
   if (defaults.projectDefault !== null) {
@@ -150,7 +150,7 @@ const COMPETING_ENV = [
 export function wrapperScript(tokenFile: string, selfPath: string, envName: string): string {
   return [
     "#!/bin/sh",
-    "# Written by the bb claude-profiles-2 plugin. Do not edit.",
+    "# Written by the bb claude-profiles-aa plugin. Do not edit.",
     `unset ${COMPETING_ENV.join(" ")}`,
     `${envName}=$(cat ${shellQuote(tokenFile)}) || exit 1`,
     `export ${envName}`,
@@ -160,7 +160,7 @@ export function wrapperScript(tokenFile: string, selfPath: string, envName: stri
     '  candidate="${dir:-.}/claude"',
     '  if [ -x "$candidate" ] && [ "$candidate" != "$self" ]; then exec "$candidate" "$@"; fi',
     "done",
-    'echo "claude-profiles-2: claude not found on PATH" >&2',
+    'echo "claude-profiles-aa: claude not found on PATH" >&2',
     "exit 127",
     "",
   ].join("\n");

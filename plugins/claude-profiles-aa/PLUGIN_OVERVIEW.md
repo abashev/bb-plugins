@@ -16,14 +16,15 @@ project, a personal one for another, and a switch per thread when you need it.
   conversation, bb asks first, then copies the conversation to the new account
   so it continues where it left off.
 - **Thread Info**: shows each thread's account and where it came from.
-- `bb claude-profiles-2` commands for the same things.
+- `bb claude-profiles-aa` commands for the same things.
 
 ## How it works
 
-Each thread is pinned to an account on its first run. bb then starts Claude
-Code with that account's config folder, or a small wrapper that supplies its
-token or API key and clears any other Anthropic credential, so the machine's
-own login cannot win. Secrets stay on the bb server and never appear in the
+Each thread is pinned to an account on its first run, and hidden helper
+threads that other plugins start for it (such as title checks) use the same
+account. bb then starts Claude Code with that account's config folder, or a
+small wrapper that supplies its token or API key and clears any other
+Anthropic credential, so the machine's own login cannot win. Secrets stay on the bb server and never appear in the
 thread timeline. Usage and plan come from the same Anthropic endpoints Claude
 Code calls; setup-tokens and API keys don't report them. Accounts also show
 up in bb's Provider usage card, once per machine, with their 5h, weekly and

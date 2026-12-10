@@ -1,4 +1,4 @@
-# bb-plugin-claude-profiles-2
+# bb-plugin-claude-profiles-aa
 
 Use several Claude Code accounts in bb: a default account per project, and a
 per-thread override. Each Claude Code command a thread runs gets its
@@ -30,6 +30,15 @@ machine in memory for 3 minutes (longer if usage answered 429 with
 `retry-after`), and re-checks only while a picker is open, the Settings
 section is on screen, or the Provider usage card asks.
 
+## Helper threads
+
+A hidden helper thread that another plugin starts for a thread, linked by
+`lifecycleOwnerThreadId` (Auto Title AA's title check, for one), runs on its
+owner's account (source `owner`). An owner that has not run yet is pinned
+first, so a new-thread pick goes to the thread it was made for and never to a
+helper. An owner on another provider (Codex, say) has no account, and its
+helper gets the defaults.
+
 ## Provider usage card
 
 Each account is also a `provider-usage.v1` source, so bb's Provider usage
@@ -40,7 +49,7 @@ the same Anthropic account as the machine's login, the card shows one row.
 
 - Accounts with a config dir only are shown; token and API key accounts are
   hidden by default (they report no usage). Toggle it with "Show in Provider
-  usage" in the account form or `bb claude-profiles-2 show-usage <id> on|off`.
+  usage" in the account form or `bb claude-profiles-aa show-usage <id> on|off`.
 - Listing never contacts Anthropic; reading an account checks that machine
   only, at most every 3 minutes unless the card asks for a refresh.
 - The card titles a machine's row with the account's email once usage
@@ -53,13 +62,13 @@ the same Anthropic account as the machine's login, the card shows one row.
 ## Moving from claude-profiles or claude-accounts
 
 This plugin continues Yasser Rabee's `claude-profiles` (called
-`claude-accounts` up to 0.2.2) under the id `claude-profiles-2`. Do not enable
+`claude-accounts` up to 0.2.2) under the id `claude-profiles-aa`. Do not enable
 it together with either of them: each one sets the Claude Code account of
 every thread, and they would override each other. bb has no manifest field
 that declares such a conflict, so disable or remove the old plugin first.
 
 bb keeps a plugin's saved data under its id, so accounts, defaults and thread
-picks don't carry over. Re-add each account with `bb claude-profiles-2 add`
+picks don't carry over. Re-add each account with `bb claude-profiles-aa add`
 (or Settings → Claude profiles) and set the defaults again. Threads pinned
 under the old plugin are pinned again on their next run.
 
@@ -72,7 +81,7 @@ then delete that folder if it is still there.
   order, and the wrapper script. Pure, shared by every entry.
 - `server.ts`: profiles and defaults in kv, tokens in kv (server-only), the
   env resolver, thread pinning in thread plugin metadata, the RPC methods, and
-  the `bb claude-profiles-2` CLI.
+  the `bb claude-profiles-aa` CLI.
 - `host.ts` and `contract.ts`: work on the thread's machine: home dir, the
   live login check, token wrapper, and copying a session transcript between
   config dirs.
@@ -83,7 +92,7 @@ then delete that folder if it is still there.
 - `app.tsx`: the Settings section, the thread menu's "Claude account" submenu
   with its consent dialog, the Thread Info row, and the new-thread composer
   picker.
-- `skills/claude-profiles-2/SKILL.md`: commands and rules injected into threads.
+- `skills/claude-profiles-aa/SKILL.md`: commands and rules injected into threads.
 
 ```sh
 npm install

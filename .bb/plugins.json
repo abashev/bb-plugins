@@ -4,8 +4,8 @@
   "name": "abashev-bb-plugins",
   "plugins": [
     {
-      "name": "claude-profiles-2",
-      "source": "./plugins/claude-profiles-2"
+      "name": "claude-profiles-aa",
+      "source": "./plugins/claude-profiles-aa"
     }
   ]
 }

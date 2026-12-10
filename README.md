@@ -5,11 +5,11 @@ Alex Abashev's bb plugins. Each plugin lives in `plugins/<name>/` with its own
 
 | Plugin | What it does |
 | --- | --- |
-| [claude-profiles-2](plugins/claude-profiles-2) | Several Claude Code accounts (config dirs, setup-tokens, Console API keys): a default per project, an override per thread, and each account in bb's Provider usage card. |
+| [claude-profiles-aa](plugins/claude-profiles-aa) | Several Claude Code accounts (config dirs, setup-tokens, Console API keys): a default per project, an override per thread, and each account in bb's Provider usage card. |
 
 This repository started as a fork of
 [YasserRabee/bb-plugins](https://github.com/YasserRabee/bb-plugins).
-`claude-profiles-2` continues Yasser Rabee's `claude-profiles` plugin under a
+`claude-profiles-aa` continues Yasser Rabee's `claude-profiles` plugin under a
 new id. It conflicts with the original: enable only one of them.
 
 ## Work on a plugin
@@ -34,7 +34,7 @@ Then add `{ "name": "<name>", "source": "./plugins/<name>" }` to
 ## Install
 
 ```sh
-bb plugin install git:https://github.com/abashev/bb-plugins.git@master --plugin claude-profiles-2
+bb plugin install git:https://github.com/abashev/bb-plugins.git@master --plugin claude-profiles-aa
 ```
 
 ## License

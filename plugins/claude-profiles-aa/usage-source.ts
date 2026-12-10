@@ -67,7 +67,7 @@ export const usageSourceContract = defineRpcContract({
       })
       .strict(),
     experimental_description:
-      "Every Claude Profiles 2 account shown in Provider usage, once per machine. Reads stored metadata only; never contacts Anthropic.",
+      "Every Claude Profiles AA account shown in Provider usage, once per machine. Reads stored metadata only; never contacts Anthropic.",
   },
   [GET_RESOURCE]: {
     input: z.object({ resourceId: z.string().min(1), refresh: z.boolean() }),

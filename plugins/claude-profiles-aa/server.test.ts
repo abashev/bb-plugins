@@ -23,13 +23,16 @@ const API_KEY = "sk-ant-api03-secret-key-value-0123456789";
 
 function setup() {
   const metadata = new Map<string, Record<string, unknown>>();
-  const threads = new Map<string, { projectId: string; sourceThreadId: string | null }>();
+  const threads = new Map<
+    string,
+    { projectId: string; sourceThreadId: string | null; providerId?: string; lifecycleOwnerThreadId?: string | null }
+  >();
   const sessions = new Map<string, string>();
   const hostCalls: { method: string; input: any }[] = [];
   const login: { current: LoginStatus } = { current: OK_LOGIN };
   const hosts: { id: string; name: string; status?: string; type?: string }[] = [{ id: "host_a", name: "laptop" }];
   const { bb, harness } = createFakePluginHost({
-    pluginId: "claude-profiles-2",
+    pluginId: "claude-profiles-aa",
     experimental_callHostRpc: ({ method, input }) => {
       hostCalls.push({ method, input });
       if (method === "describe") return { homeDir: "/home/me", defaultConfigDir: "/home/me/.claude" };
@@ -113,6 +116,49 @@ test("threads pin to new-thread pick → fork source → project → global → 
   // Model listing serves no thread: the project default.
   assert.equal((await t.env(null))[0]?.value, "/abs/home");
   assert.equal(home.hasToken, false);
+  await t.harness.lifecycle.dispose();
+});
+
+test("a plugin's helper thread runs on its owner's account and never takes a new-thread pick", async () => {
+  const t = setup();
+  await plugin(t.bb);
+  await t.rpc("accounts_save", { label: "Work", configDir: "/abs/work" });
+  await t.rpc("accounts_save", { label: "Home", configDir: "/abs/home" });
+  await t.rpc("accounts_set_default", { projectId: "proj_1", profileId: "work" });
+  const claude = { projectId: "proj_1", sourceThreadId: null, providerId: "claude-code" };
+
+  // Owner pinned to Home against the project default: its helper follows it.
+  t.threads.set("owner", claude);
+  await t.rpc("accounts_set_pending", { projectId: "proj_1", profileId: "home" });
+  assert.equal((await t.env("owner"))[0]?.value, "/abs/home");
+  t.threads.set("helper", { ...claude, lifecycleOwnerThreadId: "owner" });
+  assert.equal((await t.env("helper"))[0]?.value, "/abs/home");
+  assert.equal(t.metadata.get("helper")?.source, "owner");
+
+  // The helper of a thread that has not run yet: the owner is pinned first and
+  // keeps the new-thread pick made for it; the helper gets the same account.
+  await t.rpc("accounts_set_pending", { projectId: "proj_1", profileId: "home" });
+  t.threads.set("fresh", claude);
+  t.threads.set("fresh-helper", { ...claude, lifecycleOwnerThreadId: "fresh" });
+  const [helperEnv, ownerEnv] = await Promise.all([t.env("fresh-helper"), t.env("fresh")]);
+  assert.equal(helperEnv[0]?.value, "/abs/home");
+  assert.equal(ownerEnv[0]?.value, "/abs/home");
+  assert.deepEqual(t.metadata.get("fresh"), { profileId: "home", source: "new-thread" });
+
+  // A helper never consumes a pick: the next new thread still gets it.
+  await t.rpc("accounts_set_pending", { projectId: "proj_1", profileId: "home" });
+  t.threads.set("helper-2", { ...claude, lifecycleOwnerThreadId: "owner" });
+  await t.env("helper-2");
+  t.threads.set("next", claude);
+  assert.equal((await t.env("next"))[0]?.value, "/abs/home");
+  assert.equal(t.metadata.get("next")?.source, "new-thread");
+
+  // An owner on another provider has no account: defaults, owner left unpinned.
+  t.threads.set("codex", { ...claude, providerId: "codex" });
+  t.threads.set("codex-helper", { ...claude, lifecycleOwnerThreadId: "codex" });
+  assert.equal((await t.env("codex-helper"))[0]?.value, "/abs/work");
+  assert.equal(t.metadata.get("codex-helper")?.source, "project");
+  assert.equal(t.metadata.has("codex"), false);
   await t.harness.lifecycle.dispose();
 });
 

@@ -9,7 +9,7 @@ import { parseProfile, parseUsage, usageLine } from "./usage.ts";
 import { expandHome, normalizeApiKey, normalizeToken, slugify } from "./resolve.ts";
 
 test("migrateTranscript copies one session, never clobbering a newer copy", async () => {
-  const root = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const root = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const from = join(root, "a");
   const to = join(root, "b");
   const slug = "-home-me-repo";
@@ -35,7 +35,7 @@ test("migrateTranscript copies one session, never clobbering a newer copy", asyn
 });
 
 test("token wrapper exports the token from a private file and runs claude", async () => {
-  const root = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const root = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const { wrapperPath } = await ensureTokenWrapper(join(root, "data"), "work", "tok'en$1");
   const tokenFile = join(root, "data", "profiles", "work", "token");
   assert.equal((await stat(tokenFile)).mode & 0o777, 0o600);
@@ -53,7 +53,7 @@ test("token wrapper exports the token from a private file and runs claude", asyn
 });
 
 test("an API key wrapper exports ANTHROPIC_API_KEY and drops competing logins", async () => {
-  const root = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const root = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";
   const { wrapperPath } = await ensureTokenWrapper(join(root, "data"), "org", key);
   const bin = join(root, "bin");
@@ -78,7 +78,7 @@ test("an API key wrapper exports ANTHROPIC_API_KEY and drops competing logins", 
 const noKeychain: KeychainReader = async () => null;
 
 test("checkProfile reads a config dir's login", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const offline = (async () => { throw new Error("offline"); }) as unknown as typeof fetch;
   const facts = async (d: string) => { const { login, ...rest } = await checkProfile(d, null, offline, noKeychain); return rest; };
   assert.deepEqual(await facts(dir), { configDir: dir, exists: true, loggedIn: false, email: null });
@@ -183,7 +183,7 @@ test("keychainItem names the item the way Claude Code does", () => {
 });
 
 test("checkProfile reads a macOS Keychain login when the config dir has no credentials file", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const secret = "sk-ant-oat01-keychain-access-token";
   const asked: { service: string; account: string }[] = [];
   const keychain: KeychainReader = async (item) => {
@@ -215,7 +215,7 @@ test("checkProfile reads a macOS Keychain login when the config dir has no crede
   assert.equal(asked.length, 1);
 
   // An unreadable or foreign item is no login.
-  const other = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const other = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   const garbage = await checkProfile(other, null, fakeFetch({}).impl, async () => "not json");
   assert.equal(garbage.login.note, "No login found to check");
 });
@@ -277,7 +277,7 @@ test("probeLogin degrades quietly", async () => {
 });
 
 test("checkProfile checks the wrapper's secret over the config dir's login", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-2-"));
+  const dir = await mkdtemp(join(tmpdir(), "claude-profiles-aa-"));
   await writeFile(join(dir, ".credentials.json"), JSON.stringify({ claudeAiOauth: { accessToken: "sk-ant-oat01-dir-login", expiresAt: Date.now() + 60_000 } }));
   const tokenFile = join(dir, "token");
   await writeFile(tokenFile, "sk-ant-api03-wrapper-key\n");
