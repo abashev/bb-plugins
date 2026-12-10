@@ -1,6 +1,6 @@
 # Auto Title на провайдере, модели и профиле треда
 
-Статус: в работе, 2026-12-10. Затрагивает два плагина: `claude-profiles-aa`
+Статус: реализовано 2026-12-10 (claude-profiles-aa 0.6.0, auto-title-aa 0.5.0), проверено вживую. Затрагивает два плагина: `claude-profiles-aa`
 (правило для вспомогательных тредов) и новый форк `auto-title-aa`
 (предпочитаемая модель для каждого провайдера). Заменяет черновик про форк
 claude-titles: он не нужен.
@@ -187,7 +187,9 @@ Settings → AI services сейчас.
 - [x] auto-title-aa: в Automatic вспомогательный тред первым для перепроверок
 - [x] auto-title-aa: тесты, typecheck, сборка
 - [x] Корневой README: слоган, таблица плагинов; `.bb/plugins.json`
-- [ ] Коммиты, push в `master`
-- [ ] Установить claude-profiles-aa, перенести профили, дефолты и закрепления,
+- [x] Коммиты, push в `master`
+- [x] Установить claude-profiles-aa, перенести профили, дефолты и закрепления,
   удалить claude-profiles-2
-- [ ] Установить auto-title-aa и проверить вживую
+- [x] Установить auto-title-aa и проверить вживую: `retitle` этого треда прошёл через
+  вспомогательный тред на Claude Code за 7 с, claude-profiles-aa дал ему аккаунт
+  владельца (`helper … uses personal from owner …`)
