@@ -117,5 +117,6 @@ function Configuration() {
 }
 
 export default definePluginApp((app) => {
-  app.slots.settingsSection({ id: "configuration", title: "Configuration", component: Configuration });
+  // bb heads the plugin's settings with "Configuration" itself.
+  app.slots.settingsSection({ id: "configuration", component: Configuration });
 });
