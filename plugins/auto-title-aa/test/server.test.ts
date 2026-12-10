@@ -3,7 +3,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakePluginHost, experimental_scanPublicSdkOnly, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import plugin from "../server";
-import { humanMessages } from "../counting";
+import { humanMessages, milestoneOf } from "../counting";
 import { parseDecision } from "../model";
 import { createRoutes } from "../routes";
 import { createTitleContext, titleMessages } from "../title-context";
@@ -44,7 +44,16 @@ async function fixture(initial: ReturnType<typeof request>[] = [], initialTitle:
       .slice(0, Number(args.limit)));
   let host = createFakePluginHost({
     pluginId: "auto-title",
-    sdk: { threads: { list: async () => [thread], events: { list: eventList }, get: async () => current, update } },
+    sdk: {
+      threads: { list: async () => [thread], events: { list: eventList }, get: async () => current, update },
+      providers: {
+        list: async () => [
+          { id: "claude-code", displayName: "Claude Code", available: true },
+          { id: "codex", displayName: "Codex", available: false },
+        ],
+        models: async () => ({ models: [{ id: "claude-opus-5-5", displayName: "Opus 5.5" }, { id: "claude-haiku-5-5", displayName: "Haiku 5.5" }] }),
+      },
+    } as never,
   });
   plugin(host.bb);
   cleanup.push(() => host.harness.lifecycle.dispose());
@@ -57,6 +66,7 @@ async function fixture(initial: ReturnType<typeof request>[] = [], initialTitle:
       return host.harness.registrations.aiServiceRegistrations[0]!.complete!(prompt, { signal: new AbortController().signal });
     },
     setOrigin(originPluginId: string) { current = { ...current, originPluginId }; },
+    patch(fields: Partial<typeof thread>) { current = { ...current, ...fields }; },
     rename(title: string) { current = { ...current, title }; },
     retitle: () => host.harness.behavior.runCli(["retitle", thread.id]),
     get bb() { return host.bb; },
@@ -68,6 +78,43 @@ async function fixture(initial: ReturnType<typeof request>[] = [], initialTitle:
 }
 
 describe("Auto Title", () => {
+  it("checks after the first human message, then every interval", () => {
+    expect([0, 1, 9, 10, 19, 20].map((count) => milestoneOf(count, 10))).toEqual([0, 1, 1, 2, 2, 3]);
+    expect([1, 2, 3].map((count) => milestoneOf(count, 1))).toEqual([2, 3, 4]);
+  });
+
+  it("checks a thread started after load at its first message, once bb's first title lands", async () => {
+    const f = await fixture();
+    f.patch({ createdAt: Date.now() }); // created after the plugin loaded
+    completion.mockResolvedValueOnce(replacement); // bb's first title, through this plugin's service
+    completion.mockResolvedValueOnce('{"verdict":"replace","title":"Garden irrigation plan"}');
+    f.rows.push(request(1));
+    setTimeout(() => void f.service().then((title) => f.rename(title)), 100);
+    await f.emit(1);
+    expect(completion).toHaveBeenCalledTimes(2);
+    expect(f.update).toHaveBeenCalledExactlyOnceWith({ threadId: thread.id, title: "Garden irrigation plan" });
+    expect(await f.bb.storage.kv.get(key)).toMatchObject({ count: 1, milestone: 1, title: { lastMachineTitle: "Garden irrigation plan", protected: false } });
+  });
+
+  it("stores a preferred model per available provider and hands it to the routes", async () => {
+    const f = await fixture();
+    const rpc = (method: string, input: unknown) => f.harness.behavior.callRpc(method, input) as Promise<any>;
+    expect((await rpc("preferences.list", null)).providers).toEqual([{
+      id: "claude-code", name: "Claude Code", preferred: null, auto: "claude-haiku-5-5",
+      models: [{ id: "claude-opus-5-5", name: "Opus 5.5" }, { id: "claude-haiku-5-5", name: "Haiku 5.5" }],
+    }]);
+    expect(await rpc("preferences.set", { providerId: "claude-code", modelId: "claude-opus-5-5" })).toEqual({ preferred: "claude-opus-5-5" });
+    await expect(rpc("preferences.set", { providerId: "claude-code", modelId: "gpt-5" })).rejects.toThrow(/does not list/);
+    await expect(rpc("preferences.set", { providerId: "codex", modelId: "gpt-5" })).rejects.toThrow(/Unknown or unavailable/);
+    expect((await f.harness.behavior.runCli(["models"])).stdout).toBe("claude-code\tclaude-opus-5-5\n");
+    const preferredModel = vi.mocked(createRoutes).mock.lastCall![2]!;
+    expect(await preferredModel("claude-code")).toBe("claude-opus-5-5");
+    expect(await preferredModel("codex")).toBeUndefined();
+    expect((await f.harness.behavior.runCli(["model", "claude-code", "auto"])).exitCode).toBe(0);
+    expect(await f.bb.storage.kv.get("preferredModels")).toEqual({});
+    expect((await f.harness.behavior.runCli(["models"])).stdout).toBe("claude-code\tauto (claude-haiku-5-5)\n");
+  });
+
   it("does not count hidden helper events or allow an explicit retitle on a helper", async () => {
     const f = await fixture(requests(10));
     f.setOrigin("auto-title");
@@ -111,7 +158,7 @@ describe("Auto Title", () => {
     f.rows.push(request(110, { target: { kind: "steer" } }), request(111, { retryOfRequestId: "creq_110" }));
     await Promise.all([f.emit(111), f.emit(110), f.emit(111)]);
     expect(f.update).toHaveBeenCalledExactlyOnceWith({ threadId: thread.id, title: "Check the title" });
-    expect(await f.bb.storage.kv.get(key)).toEqual({ sequence: 111, count: 110, milestone: 11, interval: 10, titlePolicy: 3, title: { lastMachineTitle: "Check the title", protected: false } });
+    expect(await f.bb.storage.kv.get(key)).toEqual({ sequence: 111, count: 110, milestone: 12, interval: 10, titlePolicy: 3, title: { lastMachineTitle: "Check the title", protected: false } });
   });
 
   it("reconciles missed pushes after reload, with one refresh for a multi-bucket gap", async () => {
@@ -161,7 +208,7 @@ describe("Auto Title", () => {
     await f.reconcile();
     expect(completion).not.toHaveBeenCalled();
     expect(f.update).not.toHaveBeenCalled();
-    expect(await f.bb.storage.kv.get(key)).toMatchObject({ titlePolicy: 3, milestone: 1 });
+    expect(await f.bb.storage.kv.get(key)).toMatchObject({ titlePolicy: 3, milestone: 2 });
   });
 
   it("adopts a service-generated first title after reload and replaces it on drift", async () => {
@@ -265,7 +312,7 @@ describe("Auto Title", () => {
     const f = await fixture(requests(11), "Unattributed title");
     await f.bb.storage.kv.set(key, { sequence: 9, count: 9, milestone: 0, interval: 10 });
     await f.reconcile();
-    expect(await f.bb.storage.kv.get(key)).toEqual({ sequence: 11, count: 11, milestone: 1, interval: 10, titlePolicy: 3, title: { lastMachineTitle: null, protected: true, protectedAt: expect.any(Number) } });
+    expect(await f.bb.storage.kv.get(key)).toEqual({ sequence: 11, count: 11, milestone: 2, interval: 10, titlePolicy: 3, title: { lastMachineTitle: null, protected: true, protectedAt: expect.any(Number) } });
     expect(completion).not.toHaveBeenCalled();
     expect(f.update).not.toHaveBeenCalled();
   });

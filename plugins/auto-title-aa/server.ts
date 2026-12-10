@@ -1,13 +1,17 @@
 import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb/plugin-sdk";
 import { checkpoint, DEFAULT_INTERVAL, humanMessages, intervalSchema, stateSchema, type State } from "./counting";
-import { createRoutes, endpoint } from "./routes";
-import { sourceContract, sourceId } from "./contracts";
+import { autoModel, createRoutes, endpoint } from "./routes";
+import { preferenceContract, sourceContract, sourceId, type ProviderPreference } from "./contracts";
 import { z } from "zod";
 import { createTitleService } from "./title-service";
 import { createTitleContext, titleMessages } from "./title-context";
 
 const PAGE_SIZE = 100;
 const THREAD_PREFIX = "thread:";
+/** kv: { [providerId]: modelId } for milestone checks; a missing key means Auto. */
+const PREFERRED_KEY = "preferredModels";
+/** How long the first check waits for bb's first title. */
+const FIRST_TITLE_WAIT_MS = 10_000;
 
 export default function plugin(bb: BbPluginApi) {
   const pluginId = bb.pluginId;
@@ -28,7 +32,10 @@ export default function plugin(bb: BbPluginApi) {
   const pending = new Map<string, Promise<unknown>>();
   const kv = bb.storage.kv;
   const { threads } = bb.sdk;
-  const routes = createRoutes(bb, () => settings.get());
+  const loadedAt = Date.now();
+  const isNew = (thread: { createdAt: number }) => thread.createdAt >= loadedAt;
+  const readPreferred = async () => (await kv.get<Record<string, string>>(PREFERRED_KEY)) ?? {};
+  const routes = createRoutes(bb, () => settings.get(), async (providerId) => (await readPreferred())[providerId]);
   const titleService = createTitleService(bb, signal, routes.complete);
   bb.experimental_aiServices.register(titleService.declaration);
 
@@ -81,7 +88,15 @@ export default function plugin(bb: BbPluginApi) {
 
   async function checkTitle(threadId: string, state: State, force: boolean): Promise<string | null> {
     const key = THREAD_PREFIX + threadId;
-    const current = await threads.get({ threadId, signal });
+    let current = await threads.get({ threadId, signal });
+    // bb writes a new thread's first title a few seconds after its first message.
+    // Checking before it lands would race it and protect it as hand-written.
+    const deadline = Date.now() + FIRST_TITLE_WAIT_MS;
+    while (!force && current.title === null && isNew(current) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      signal.throwIfAborted();
+      current = await threads.get({ threadId, signal });
+    }
     if (!force) {
       const title = await observeTitle(current, state.title);
       if (title !== state.title) {
@@ -122,11 +137,15 @@ export default function plugin(bb: BbPluginApi) {
   async function processThread(threadId: string, through?: number, force = false) {
     const key = THREAD_PREFIX + threadId;
     const value = await kv.get(key);
-    const previous = value === undefined ? undefined : stateSchema.parse(value);
-    const migrated = previous?.titlePolicy === 3;
-    if (!force && migrated && through !== undefined && through <= previous.sequence) return null;
+    const stored = value === undefined ? undefined : stateSchema.parse(value);
+    if (!force && stored?.titlePolicy === 3 && through !== undefined && through <= stored.sequence) return null;
     const current = await threads.get({ threadId, signal });
     if (current.originPluginId === pluginId) return null;
+    const { interval } = await settings.get();
+    // A thread started after this load is counted from zero, so its first
+    // message is a milestone; older threads are baselined without a check.
+    const previous: State | undefined = stored ?? (isNew(current) ? { sequence: 0, count: 0, milestone: 0, interval, titlePolicy: 3 } : undefined);
+    const migrated = previous?.titlePolicy === 3;
     let sequence = previous?.sequence ?? 0;
     let count = previous?.count ?? 0;
     for await (const row of requests(threadId, sequence, through)) {
@@ -134,7 +153,6 @@ export default function plugin(bb: BbPluginApi) {
       sequence = row.seq;
     }
     sequence = Math.max(sequence, through ?? 0);
-    const { interval } = await settings.get();
     const { state: counts, regenerate } = checkpoint(previous, sequence, count, interval);
     if (!force && migrated && previous.sequence === sequence && previous.interval === interval) return null;
     // Baseline old counters without replacing the current title. Unknown
@@ -162,6 +180,37 @@ export default function plugin(bb: BbPluginApi) {
     await settings.experimental_set({ modelSource: source });
     return { selected: source };
   }
+  /** Each available provider with its catalog, what Auto picks, and the preference. */
+  async function listPreferences(): Promise<ProviderPreference[]> {
+    const listSignal = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+    const [preferred, providers] = await Promise.all([readPreferred(), bb.sdk.providers.list({ signal: listSignal })]);
+    return Promise.all(providers.filter((provider) => provider.available).map(async (provider) => {
+      const base = { id: provider.id, name: provider.displayName, preferred: preferred[provider.id] ?? null };
+      try {
+        const { models } = await bb.sdk.providers.models({ providerId: provider.id, preferCached: true, signal: listSignal });
+        return { ...base, models: models.map((model) => ({ id: model.id, name: model.displayName })), auto: autoModel(models)?.id ?? null };
+      } catch {
+        return { ...base, models: [], auto: null, error: "Could not load this provider's models" };
+      }
+    }));
+  }
+  async function setPreference(providerId: string, modelId: string | null) {
+    if (modelId !== null) {
+      const provider = (await listPreferences()).find((entry) => entry.id === providerId);
+      if (!provider) throw new PluginCliError(`Unknown or unavailable provider "${providerId}"; run bb auto-title-aa models`);
+      if (!provider.models.some((model) => model.id === modelId)) throw new PluginCliError(`${provider.name} does not list model "${modelId}"; run bb auto-title-aa models`);
+    }
+    const next = { ...(await readPreferred()) };
+    if (modelId === null) delete next[providerId];
+    else next[providerId] = modelId;
+    await kv.set(PREFERRED_KEY, next);
+    return { preferred: modelId };
+  }
+  bb.rpc.register(preferenceContract, {
+    "preferences.list": async () => ({ providers: await listPreferences() }),
+    "preferences.set": ({ providerId, modelId }) => setPreference(providerId, modelId),
+  });
+
   bb.rpc.register(sourceContract, {
     "sources.list": async () => ({ selected: (await settings.get()).modelSource, choices: await listSources() }),
     "sources.set": ({ source }) => selectSource(source),
@@ -186,6 +235,26 @@ export default function plugin(bb: BbPluginApi) {
           const modelSource = input.positionals.source;
           await selectSource(modelSource);
           return { exitCode: 0, stdout: `Model source: ${modelSource}\n` };
+        },
+      }),
+      models: cliCommand({
+        summary: "List each provider's preferred model for title checks",
+        async run() {
+          const lines = (await listPreferences()).map(({ id, preferred, auto, error }) =>
+            `${id}\t${preferred ?? `auto (${auto ?? "no small model"})`}${error ? `\t${error}` : ""}`);
+          return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
+        },
+      }),
+      model: cliCommand({
+        summary: "Set the model title checks use on a provider, or auto",
+        positionals: [
+          { name: "provider", description: "Provider id from bb auto-title-aa models", required: true },
+          { name: "model", description: "Model id, or auto for the first small model", required: true },
+        ],
+        async run(input) {
+          const { provider, model } = input.positionals;
+          await setPreference(provider, model === "auto" ? null : model);
+          return { exitCode: 0, stdout: `${provider}: ${model}\n` };
         },
       }),
       retitle: cliCommand({

@@ -44,7 +44,32 @@ async function bounded<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T>
   });
 }
 
-export function createRoutes(bb: BbPluginApi, config: () => Promise<ModelSettings>) {
+type CatalogModel = { id: string; supportedReasoningEfforts?: readonly { reasoningEffort: string }[] };
+
+const SMALL_MODEL = /(?:^|[-./])(?:haiku|mini|flash|nano|small)(?:[-./]|$)/i;
+
+/** "Auto": the first small model, preferring one whose reasoning can be turned off. */
+export function autoModel<M extends CatalogModel>(models: readonly M[]): M | undefined {
+  const candidates = models.filter((model) => SMALL_MODEL.test(model.id));
+  return candidates.find((model) => model.supportedReasoningEfforts?.some((effort) => effort.reasoningEffort === "none")) ?? candidates[0];
+}
+
+/** The preferred model when the thread's machine lists it, else Auto. */
+export function helperModel<M extends CatalogModel>(models: readonly M[], preferred: string | undefined): M | undefined {
+  return (preferred === undefined ? undefined : models.find((model) => model.id === preferred)) ?? autoModel(models);
+}
+
+/** The lightest reasoning the model accepts: none, then low, then its first level. */
+export function helperEffort(model: CatalogModel): string {
+  const efforts = model.supportedReasoningEfforts?.map((effort) => effort.reasoningEffort) ?? [];
+  return efforts.includes("none") ? "none" : efforts.includes("low") || efforts.length === 0 ? "low" : efforts[0]!;
+}
+
+export function createRoutes(
+  bb: BbPluginApi,
+  config: () => Promise<ModelSettings>,
+  preferredModel: (providerId: string) => Promise<string | undefined> = async () => undefined,
+) {
   const { plugins, system, threads, providers, environments } = bb.sdk;
   const pluginId = bb.pluginId;
   async function inventory(signal: AbortSignal) {
@@ -76,13 +101,12 @@ export function createRoutes(bb: BbPluginApi, config: () => Promise<ModelSetting
     const modes = available.find((provider) => provider.id === thread.providerId && provider.available)?.capabilities.permissionModes ?? [];
     const permissionMode = modes.includes("auto") ? "auto" : explicit && modes.includes("accept-edits") ? "accept-edits" : explicit && modes.includes("full") ? "full" : null;
     if (!permissionMode) throw new Error("Provider does not offer an automatic helper permission mode");
-    const candidates = catalog.models.filter((model) => /(?:^|[-./])(?:haiku|mini|flash|nano|small)(?:[-./]|$)/i.test(model.id));
-    const small = candidates.find((model) => model.supportedReasoningEfforts?.some((effort) => effort.reasoningEffort === "none")) ?? candidates[0];
+    const small = helperModel(catalog.models, await preferredModel(thread.providerId));
     if (!small) throw new Error("No small model available on the thread provider");
     signal.throwIfAborted();
     // No workspace or parent notifications; the explicit title bypasses BB's title service.
     const child = await threads.spawn({ projectId: thread.projectId, environment: { type: "host", hostId, workspace: { type: "unmanaged", path: null } },
-      providerId: thread.providerId, model: small.id, reasoningLevel: small.supportedReasoningEfforts?.some((effort) => effort.reasoningEffort === "none") ? "none" : "low", permissionMode, origin: "plugin", originPluginId: pluginId,
+      providerId: thread.providerId, model: small.id, reasoningLevel: helperEffort(small), permissionMode, origin: "plugin", originPluginId: pluginId,
       visibility: "hidden", title: helperTitle, parentNotifications: "off", pluginMetadata: { helper: true },
       ...(thread.archivedAt === null ? { lifecycleOwnerThreadId: thread.id } : {}), prompt: `Do not call any tools. Reply only with the title verdict.\n\n${prompt}` }).catch((error: unknown) => {
       const code = z.object({ status: z.number() }).safeParse(error);
@@ -140,6 +164,12 @@ export function createRoutes(bb: BbPluginApi, config: () => Promise<ModelSetting
         return decision;
       } catch { signal.throwIfAborted(); return null; }
     }
+    // Milestone checks go to the thread's own provider first: its model and,
+    // through a profiles plugin, the account the thread itself runs on.
+    if (thread && auto) {
+      const decision = await attempt((budget) => helper(thread, prompt, budget, false), 30_000);
+      if (decision) return decision;
+    }
     if ((auto || source === "custom") && configured(settings)) {
       const decision = await attempt((budget) => customCompletion(settings, prompt, budget), thread ? 8_000 : auto ? 1_200 : 3_300);
       if (decision) return decision;
@@ -169,7 +199,7 @@ export function createRoutes(bb: BbPluginApi, config: () => Promise<ModelSetting
         if (decision) return decision;
       }
     }
-    if (thread && (auto || source === "provider")) {
+    if (thread && source === "provider") {
       const decision = await attempt((budget) => helper(thread, prompt, budget, !auto), 30_000);
       if (decision) return decision;
     }

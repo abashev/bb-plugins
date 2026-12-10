@@ -8,7 +8,7 @@
   },
   "bb": {
     "name": "Auto Title AA",
-    "description": "Rechecks thread titles every few human messages and renames only when the title no longer fits.",
+    "description": "Rechecks thread titles on the thread's own provider and model, and renames only when the title no longer fits.",
     "branding": {
       "icon": "./assets/icon.svg"
     },
@@ -32,6 +32,9 @@
     "typescript": "^5.7.0",
     "vitest": "^4.1.11"
   },
+  "bbMarketplace": {
+    "category": "thread-management"
+  },
   "scripts": {
     "build": "bb plugin build",
     "typecheck": "tsc --noEmit",
@@ -43,5 +46,5 @@
     "url": "https://github.com/abashev/bb-plugins.git",
     "directory": "plugins/auto-title-aa"
   },
-  "description": "Checks BB thread titles as the conversation changes."
+  "description": "Checks BB thread titles on the thread's own provider as the conversation changes."
 }

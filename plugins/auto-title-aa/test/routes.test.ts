@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { parseDecision } from "../model";
-import { createRoutes, customCompletion, endpoint, type ModelSettings } from "../routes";
+import { autoModel, createRoutes, customCompletion, endpoint, helperEffort, type ModelSettings } from "../routes";
 
 const replace = '{"verdict":"replace","title":"A new goal"}';
 const signal = () => new AbortController().signal;
@@ -10,7 +10,7 @@ const input = '{"title":"Old title","force":true,"messages":["A new goal"]}';
 const target = makeThreadResponse({ id: "target", environmentId: "environment" });
 afterEach(() => vi.unstubAllGlobals());
 
-function fixture(settings: Partial<ModelSettings> = {}) {
+function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: string[]; preferred?: string } = {}) {
   const calls: string[] = [];
   const service = (pluginId: string, rank: number, ready = true) => ({ pluginId, id: pluginId, tasks: ["thread-title"], automaticRank: rank, status: { ready } });
   const aiServices = vi.fn(async () => ({ services: [service("bb-ai", 0), service("auto-title", 1), service("not-ready", 2, false), service("faster", 3), service("slower", 4)] }));
@@ -26,11 +26,11 @@ function fixture(settings: Partial<ModelSettings> = {}) {
   const remove = vi.fn(async (_args: unknown) => {});
   const sdk = {
     plugins: { experimental_discoverRpc: async () => plugins.flatMap((pluginId) => ["chat.complete", "models.list"].map((method) => ({ pluginId, method, displayName: pluginId }))), callRpc },
-    system: { aiServices }, environments: { get: async () => ({ hostId: "host" }) }, providers: { list: async () => [{ id: target.providerId, available: true, capabilities: { permissionModes: ["full"] } }], models: async () => ({ models: [{ id: "large" }, { id: "test-mini" }] }) },
+    system: { aiServices }, environments: { get: async () => ({ hostId: "host" }) }, providers: { list: async () => [{ id: target.providerId, available: true, capabilities: { permissionModes: options.modes ?? ["full"] } }], models: async () => ({ models: [{ id: "large" }, { id: "test-mini" }] }) },
     threads: { spawn, stop, delete: remove, get: async () => ({ status: "idle", deletedAt: null }), output: async () => ({ output: replace }) },
   };
   const api = { pluginId: "auto-title", sdk, log: { info: vi.fn(), warn: vi.fn() } } as unknown as BbPluginApi;
-  const routes = createRoutes(api, async () => ({ modelSource: "automatic", customUrl: "", customModel: "", ...settings }));
+  const routes = createRoutes(api, async () => ({ modelSource: "automatic", customUrl: "", customModel: "", ...settings }), async () => options.preferred);
   return { routes, calls, callRpc, spawn, stop, remove };
 }
 
@@ -94,4 +94,43 @@ it("validates custom URLs and never includes API keys or remote error bodies in 
 it("accepts one wrapped verdict but not multiple objects or loose prose", () => {
   expect(parseDecision(`Result:\n\`\`\`json\n${replace}\n\`\`\``)).toMatchObject({ verdict: "replace" });
   for (const raw of ["Looks fine", `${replace}\n${replace}`, '{"verdict":"replace"}', '{"verdict":"replace","title":""}']) expect(() => parseDecision(raw)).toThrow();
+});
+
+it("sends milestone checks to the thread's provider first in Automatic, and first titles never", async () => {
+  const f = fixture({ customUrl: "https://example.com/v1/chat/completions", customModel: "tiny" }, { modes: ["auto"] });
+  vi.stubGlobal("fetch", vi.fn(async () => { f.calls.push("custom"); throw new Error("unreachable"); }));
+  expect(await f.routes.complete(input, signal(), target)).toMatchObject({ verdict: "replace" });
+  expect(f.calls).toEqual(["provider"]);
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: "test-mini", permissionMode: "auto", reasoningLevel: "low" }));
+
+  // A first title has no thread: the old order, no helper.
+  f.calls.length = 0;
+  expect(await f.routes.complete(input, signal())).toMatchObject({ verdict: "replace" });
+  expect(f.calls).toEqual(["custom", "bb-account/bb-account.v1.fetch"]);
+
+  // A helper that cannot start falls through to the other routes.
+  f.spawn.mockRejectedValueOnce(new Error("no session"));
+  f.calls.length = 0;
+  expect(await f.routes.complete(input, signal(), target)).toMatchObject({ verdict: "replace" });
+  expect(f.calls).toEqual(["custom", "bb-account/bb-account.v1.fetch"]);
+});
+
+it("runs the preferred model when the thread's machine lists it, else Auto", async () => {
+  const preferred = fixture({ modelSource: "provider" }, { preferred: "large" });
+  await preferred.routes.complete(input, signal(), target);
+  expect(preferred.spawn).toHaveBeenLastCalledWith(expect.objectContaining({ model: "large" }));
+  const missing = fixture({ modelSource: "provider" }, { preferred: "gone" });
+  await missing.routes.complete(input, signal(), target);
+  expect(missing.spawn).toHaveBeenLastCalledWith(expect.objectContaining({ model: "test-mini" }));
+});
+
+it("picks Auto's small model and the lightest reasoning a model accepts", () => {
+  const efforts = (...levels: string[]) => levels.map((reasoningEffort) => ({ reasoningEffort }));
+  expect(autoModel([{ id: "claude-opus-5-5" }, { id: "claude-haiku-5-5" }, { id: "gpt-mini" }])?.id).toBe("claude-haiku-5-5");
+  expect(autoModel([{ id: "a-mini" }, { id: "b-nano", supportedReasoningEfforts: efforts("none", "low") }])?.id).toBe("b-nano");
+  expect(autoModel([{ id: "opus" }])).toBeUndefined();
+  expect(helperEffort({ id: "m", supportedReasoningEfforts: efforts("none", "low") })).toBe("none");
+  expect(helperEffort({ id: "m", supportedReasoningEfforts: efforts("low", "high") })).toBe("low");
+  expect(helperEffort({ id: "m", supportedReasoningEfforts: efforts("medium", "high") })).toBe("medium");
+  expect(helperEffort({ id: "m" })).toBe("low");
 });

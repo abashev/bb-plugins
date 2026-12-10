@@ -33,9 +33,18 @@ export function humanMessages(row: { type: string; data: unknown }): number {
   return result.success ? (result.data.inputGroups?.length ?? 1) : 0;
 }
 
+/**
+ * Checks run after the first human message, then every `interval` messages
+ * (1, 10, 20… with the default), so a new thread soon gets a title from its own
+ * provider instead of waiting for the tenth message.
+ */
+export function milestoneOf(count: number, interval: number) {
+  return count === 0 ? 0 : 1 + Math.floor(count / interval);
+}
+
 export function checkpoint(previous: State | undefined, sequence: number, count: number, interval: number) {
-  const milestone = Math.floor(count / interval);
+  const milestone = milestoneOf(count, interval);
   // On a settings change, apply the new interval to new messages only.
-  const handled = previous?.interval === interval ? previous.milestone : Math.floor((previous?.count ?? count) / interval);
+  const handled = previous?.interval === interval ? previous.milestone : milestoneOf(previous?.count ?? count, interval);
   return { state: { sequence, count, interval, milestone }, regenerate: milestone > handled };
 }

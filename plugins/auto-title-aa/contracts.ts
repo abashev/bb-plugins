@@ -10,3 +10,21 @@ export const sourceContract = defineRpcContract({
   },
   "sources.set": { input: z.object({ source: sourceId }), output: z.object({ selected: z.string() }) },
 });
+
+const providerPreference = z.object({
+  id: z.string(),
+  name: z.string(),
+  models: z.array(z.object({ id: z.string(), name: z.string() })),
+  // The model "Auto" picks now; null when the provider lists no small model.
+  auto: z.string().nullable(),
+  preferred: z.string().nullable(),
+  error: z.string().optional(),
+});
+export const preferenceContract = defineRpcContract({
+  "preferences.list": { input: z.null(), output: z.object({ providers: z.array(providerPreference) }) },
+  "preferences.set": {
+    input: z.object({ providerId: z.string().min(1), modelId: z.string().min(1).nullable() }),
+    output: z.object({ preferred: z.string().nullable() }),
+  },
+});
+export type ProviderPreference = z.infer<typeof providerPreference>;
