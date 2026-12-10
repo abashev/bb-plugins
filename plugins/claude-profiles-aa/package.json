@@ -58,6 +58,9 @@
     "vaul": "^1.1.2"
   },
   "description": "Use several Claude Code accounts: a default per project, an override per thread.",
+  "bbMarketplace": {
+    "category": "agents-and-providers"
+  },
   "scripts": {
     "build": "bb plugin build",
     "test": "node --test *.test.ts",

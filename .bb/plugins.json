@@ -6,6 +6,10 @@
     {
       "name": "claude-profiles-aa",
       "source": "./plugins/claude-profiles-aa"
+    },
+    {
+      "name": "auto-title-aa",
+      "source": "./plugins/auto-title-aa"
     }
   ]
 }
