@@ -11,7 +11,7 @@ A fork of [Auto Title](https://github.com/steveafrost/bb-plugin-auto-title) by S
 
 ## Set up
 
-1. Install Auto Title AA and open **Settings → Plugins → Auto Title AA**. Under **Configuration**, keep **Model source** on Automatic or pick one, set how many human messages pass between checks, and pick a **Preferred model** per provider if Auto is not what you want.
+1. Install Auto Title AA and open **Settings → Plugins → Auto Title [AA]**. Under **Configuration**, keep **Model source** on Automatic or pick one, set how many human messages pass between checks, and pick a **Preferred model** per provider if Auto is not what you want.
 2. To let Auto Title AA recognize BB’s machine-written titles, choose it under **Settings → AI services → Thread titles**. Leave commit messages and voice on their existing services.
 
 ```sh

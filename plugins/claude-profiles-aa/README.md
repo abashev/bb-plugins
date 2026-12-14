@@ -69,7 +69,7 @@ that declares such a conflict, so disable or remove the old plugin first.
 
 bb keeps a plugin's saved data under its id, so accounts, defaults and thread
 picks don't carry over. Re-add each account with `bb claude-profiles-aa add`
-(or Settings → Plugins → Claude Profiles AA → Add account) and set the defaults
+(or Settings → Plugins → Claude Profiles [AA] → Add account) and set the defaults
 again. Threads pinned under the old plugin are pinned again on their next run.
 
 The old plugin also left files on each machine that ran its threads: the

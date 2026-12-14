@@ -3,7 +3,7 @@ project, a personal one for another, and a switch per thread when you need it.
 
 ## What you get
 
-- **Settings → Plugins → Claude Profiles AA**: add accounts in a dialog as a
+- **Settings → Plugins → Claude Profiles [AA]**: add accounts in a dialog as a
   Claude config folder (`~/.claude-work`), a `claude setup-token` token, or an
   Anthropic Console API key. Each one shows, for every machine, whether
   Anthropic accepts its login, and for config-folder logins the plan (Pro, Max)

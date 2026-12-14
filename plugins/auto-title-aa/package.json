@@ -7,7 +7,7 @@
     "bbPluginSdk": ">=0.6.216"
   },
   "bb": {
-    "name": "Auto Title AA",
+    "name": "Auto Title [AA]",
     "description": "Rechecks thread titles on the thread's own provider and model, and renames only when the title no longer fits.",
     "branding": {
       "icon": "./assets/icon.svg",
