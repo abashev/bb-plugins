@@ -4,7 +4,7 @@ Keep the title that still fits. Auto Title AA rechecks a BB thread after its fir
 
 A fork of [Auto Title](https://github.com/steveafrost/bb-plugin-auto-title) by Steve Frost (MIT), 0.4.0 at `1d29268`. What differs:
 
-- **Preferred model per provider.** Settings list every available provider with its models. **Auto** keeps the original rule, the first model named haiku, mini, flash, nano or small. A model the thread's machine does not list falls back to Auto.
+- **Preferred model per provider.** Settings list every available provider with its models. **Auto** recognizes haiku, luna, mini, flash, nano and small, preferring models that can turn reasoning off. A model the thread's machine does not list falls back to Auto.
 - **Thread provider first.** In Automatic, title checks try the thread's provider before BB Cloud and AI plugins. The helper is an ordinary hidden thread, so a profiles plugin gives it the thread's account. First titles keep the original order.
 - **No custom endpoint.** The OpenAI-compatible endpoint route and its URL, model and API key settings are gone; providers, BB Cloud and AI plugins cover it.
 - **First check after the first message.** Checks run at 1, 10, 20… human messages instead of 10, 20…, so bb's quick first title is soon replaced by one from the thread's provider. The check waits up to ten seconds for bb's first title so it does not race it. Threads that existed before the plugin loaded are baselined as before.
@@ -28,13 +28,15 @@ The last command explicitly replaces a title, even a protected one, and resumes 
 
 ## Model sources
 
-**Automatic** tries these routes in order. Unavailable routes, errors, and unusable verdicts fall through. Choose a specific source to use only that route. For a title check (a milestone or a CLI retitle) the thread provider (3) comes first; a new thread's first title uses 1–2 only.
+**Automatic** tries these routes in order. Unavailable routes, errors, and unusable verdicts fall through. Choose a specific source to use only that route. For milestones, CLI retitles and matched regenerations, the thread provider (3) comes first. A new thread’s first title uses 1–2 only.
 
 1. **BB Cloud**: uses your signed-in BB account with Cloud AI enabled and consumes its AI budget.
 2. **Installed AI plugins**: discovers compatible RPCs, skips Auto Title AA itself, and uses BB’s Automatic order for providers with a registered title service. Other compatible providers are sorted by plugin ID. The picker displays readiness reported by BB; RPC-only providers are listed when their methods are discoverable.
 3. **Thread provider**: uses the preferred model, or Auto's small model, in a short hidden helper on the thread’s provider and host. The helper is linked to the thread as its lifecycle owner, so Claude Profiles AA runs it on the thread's Claude account. It needs a host-backed target and a listed small model. The helper has no parent notifications and is stopped and deleted afterward. Providers can bill this like any other session. Automatic only starts a helper when the provider offers automatic permissions. Explicitly choosing Thread provider allows its normal permission mode; a provider can still expose tools.
 
-BB gives a title-service call five seconds and does not pass a thread ID. Auto Title AA budgets 3.8 seconds for first-title inference and never starts a provider helper there. If no fast route answers, it returns shortened task text; later milestones can improve it. A failed milestone or built-in regeneration keeps the current title.
+BB passes no thread ID to the title service. First titles have a 3.8-second budget and fall back to shortened task text. The first automatic check can then improve that title using the thread’s provider, including Codex Luna.
+
+For **Regenerate title**, the plugin matches the exact title and the opening task preview across active and archived threads. A unique match lets it use the thread’s provider within 7.5 seconds of BB’s eight-second deadline. Incomplete or ambiguous search results skip the provider. If no source succeeds, the title stays unchanged. Use `bb auto-title-aa retitle <thread-id>` to bypass the search and allow more time.
 
 ### Publish a compatible completion RPC
 

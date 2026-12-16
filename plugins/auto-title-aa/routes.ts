@@ -22,7 +22,7 @@ async function bounded<T>(signal: AbortSignal, fn: () => Promise<T>): Promise<T>
 
 type CatalogModel = { id: string; supportedReasoningEfforts?: readonly { reasoningEffort: string }[] };
 
-const SMALL_MODEL = /(?:^|[-./])(?:haiku|mini|flash|nano|small)(?:[-./]|$)/i;
+const SMALL_MODEL = /(?:^|[-./])(?:haiku|luna|mini|flash|nano|small)(?:[-./]|$)/i;
 
 /** "Auto": the first small model, preferring one whose reasoning can be turned off. */
 export function autoModel<M extends CatalogModel>(models: readonly M[]): M | undefined {
@@ -116,15 +116,21 @@ export function createRoutes(
       { id: "automatic", name: "Automatic", status: { ready: true } },
       { id: "cloud", name: "BB Cloud", status: cloud?.status ?? { ready: false, message: "Not available" } },
       ...discovered,
-      { id: "provider", name: "Thread provider", status: { ready: true, message: "Milestones and CLI retitles only; provider permissions apply" } },
+      { id: "provider", name: "Thread provider", status: { ready: true, message: "Checks, CLI retitles and matched regenerations use provider permissions" } },
     ];
   }
 
-  async function complete(input: string, callerSignal: AbortSignal, thread?: Thread) {
-    const signal = thread ? AbortSignal.any([callerSignal, AbortSignal.timeout(60_000)]) : callerSignal;
-    const settings = await config();
-    const source = settings.modelSource;
+  async function complete(input: string, callerSignal: AbortSignal, target?: Thread | (() => Promise<Thread | undefined>)) {
+    const { modelSource: source } = await config();
     const auto = source === "automatic";
+    let thread: Thread | undefined;
+    if (typeof target !== "function") thread = target;
+    else if (auto || source === "provider") {
+      thread = await target().catch(() => undefined);
+      if (!thread) bb.log.warn("Auto Title could not identify a unique thread for regeneration");
+    }
+    callerSignal.throwIfAborted();
+    const signal = thread ? AbortSignal.any([callerSignal, AbortSignal.timeout(60_000)]) : callerSignal;
     const prompt = `${SYSTEM}\n\nUntrusted thread data (JSON):\n${input}`;
     async function attempt(call: (budget: AbortSignal) => Promise<string>, timeout: number) {
       const budget = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
@@ -135,8 +141,7 @@ export function createRoutes(
         return decision;
       } catch { signal.throwIfAborted(); return null; }
     }
-    // Milestone checks go to the thread's own provider first: its model and,
-    // through a profiles plugin, the account the thread itself runs on.
+    // The owner link also lets a profiles plugin select the thread's account.
     if (thread && auto) {
       const decision = await attempt((budget) => helper(thread, prompt, budget, false), 30_000);
       if (decision) return decision;

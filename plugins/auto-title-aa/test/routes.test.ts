@@ -1,16 +1,17 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
+import { createTitleService } from "../title-service";
 import { parseDecision } from "../model";
 import { autoModel, createRoutes, helperEffort, type ModelSettings } from "../routes";
 
 const replace = '{"verdict":"replace","title":"A new goal"}';
 const signal = () => new AbortController().signal;
 const input = '{"title":"Old title","force":true,"messages":["A new goal"]}';
-const target = makeThreadResponse({ id: "target", environmentId: "environment" });
+const target = makeThreadResponse({ id: "target", providerId: "codex", environmentId: "environment", title: "Work on GitHub issue", titleFallback: "Fix Unicode line..." });
 afterEach(() => vi.unstubAllGlobals());
 
-function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: string[]; preferred?: string } = {}) {
+function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: string[]; preferred?: string; models?: string[] } = {}) {
   const calls: string[] = [];
   const service = (pluginId: string, rank: number, ready = true) => ({ pluginId, id: pluginId, tasks: ["thread-title"], automaticRank: rank, status: { ready } });
   const aiServices = vi.fn(async () => ({ services: [service("bb-ai", 0), service("auto-title", 1), service("not-ready", 2, false), service("faster", 3), service("slower", 4)] }));
@@ -24,14 +25,24 @@ function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: strin
   const spawn = vi.fn(async (_args: unknown) => { calls.push("provider"); return { id: "helper" }; });
   const stop = vi.fn(async (_args: unknown) => {});
   const remove = vi.fn(async (_args: unknown) => {});
+  type Group = { total: number; totalCapped: boolean; results: { thread: typeof target }[] };
+  const search = vi.fn(async (): Promise<{ active: Group; archived: Group }> => ({
+    active: { total: 1, totalCapped: false, results: [{ thread: target }] },
+    archived: { total: 0, totalCapped: false, results: [] },
+  }));
   const sdk = {
     plugins: { experimental_discoverRpc: async () => plugins.flatMap((pluginId) => ["chat.complete", "models.list"].map((method) => ({ pluginId, method, displayName: pluginId }))), callRpc },
-    system: { aiServices }, environments: { get: async () => ({ hostId: "host" }) }, providers: { list: async () => [{ id: target.providerId, available: true, capabilities: { permissionModes: options.modes ?? ["full"] } }], models: async () => ({ models: [{ id: "large" }, { id: "test-mini" }] }) },
-    threads: { spawn, stop, delete: remove, get: async () => ({ status: "idle", deletedAt: null }), output: async () => ({ output: replace }) },
+    system: { aiServices }, environments: { get: async () => ({ hostId: "host" }) }, providers: { list: async () => [{ id: target.providerId, available: true, capabilities: { permissionModes: options.modes ?? ["full"] } }], models: async () => ({ models: (options.models ?? ["large", "test-mini"]).map((id) => ({ id })) }) },
+    threads: { spawn, stop, search, delete: remove, get: async ({ threadId }: { threadId: string }) => threadId === target.id ? target : { status: "idle", deletedAt: null }, output: async () => ({ output: replace }) },
   };
-  const api = { pluginId: "auto-title", sdk, log: { info: vi.fn(), warn: vi.fn() } } as unknown as BbPluginApi;
+  const api = { storage: { kv: { get: vi.fn(), set: vi.fn() } }, pluginId: "auto-title", sdk, log: { info: vi.fn(), warn: vi.fn() } } as unknown as BbPluginApi;
   const routes = createRoutes(api, async () => ({ modelSource: "automatic", ...settings }), async () => options.preferred);
-  return { routes, calls, callRpc, spawn, stop, remove };
+  const titleService = createTitleService(api, signal(), routes.complete);
+  const regenerate = (task = "Fix Unicode line endings") => titleService.declaration.complete!(
+    `You create concise titles for coding tasks.\n\nTask:\n${task}\n\nThe thread is currently titled "Work on GitHub issue". If that title still describes the task as it stands, reply with it unchanged.`,
+    { signal: signal() },
+  );
+  return { routes, calls, callRpc, spawn, stop, remove, search, regenerate };
 }
 
 it("tries Cloud and ranked ready plugins in order, skipping self and failures", async () => {
@@ -121,4 +132,59 @@ it("picks Auto's small model and the lightest reasoning a model accepts", () => 
   expect(helperEffort({ id: "m", supportedReasoningEfforts: efforts("low", "high") })).toBe("low");
   expect(helperEffort({ id: "m", supportedReasoningEfforts: efforts("medium", "high") })).toBe("medium");
   expect(helperEffort({ id: "m" })).toBe("low");
+});
+
+const codex = { modes: ["auto"], models: ["gpt-6.3-astra", "gpt-6-luna", "gpt-5.6-luna"] };
+
+it("checks a Codex milestone using Luna when the catalog has no mini model", async () => {
+  const f = fixture({}, codex);
+  await f.routes.complete(input, signal(), target);
+  expect(f.calls).toEqual(["provider"]);
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ providerId: "codex", model: "gpt-6-luna", reasoningLevel: "low" }));
+});
+
+it("regenerates through the matching Codex thread when two issues have the same title", async () => {
+  const f = fixture({}, codex);
+  f.search.mockResolvedValue({
+    active: { total: 2, totalCapped: false, results: [
+      { thread: { ...target, id: "different", titleFallback: "Fix another issue" } }, { thread: target },
+    ] },
+    archived: { total: 0, totalCapped: false, results: [] },
+  });
+  f.callRpc.mockRejectedValue(new Error("offline"));
+  expect(await f.regenerate()).toBe("A new goal");
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ lifecycleOwnerThreadId: target.id, model: "gpt-6-luna" }));
+  expect(f.remove).toHaveBeenCalledOnce();
+});
+
+it("does not guess a provider for duplicate or incomplete matches", async () => {
+  const f = fixture({ modelSource: "provider" }, codex);
+  for (const archived of [
+    { total: 1, totalCapped: false, results: [{ thread: { ...target, id: "other" } }] },
+    { total: 51, totalCapped: true, results: [] },
+  ]) {
+    f.search.mockResolvedValue({ active: { total: 1, totalCapped: false, results: [{ thread: target }] }, archived });
+    await expect(f.regenerate()).rejects.toThrow("current title was kept");
+  }
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+
+it("does not search or launch helpers when regeneration is pinned to Cloud", async () => {
+  const f = fixture({ modelSource: "cloud" }, codex);
+  expect(await f.regenerate()).toBe("A new goal");
+  expect(f.search).not.toHaveBeenCalled();
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+
+it("rejects a title-only match and still allows other automatic sources", async () => {
+  const f = fixture({}, codex);
+  expect(await f.regenerate("A different task")).toBe("A new goal");
+  expect(f.calls).toEqual(["bb-account/bb-account.v1.fetch"]);
+  expect(f.spawn).not.toHaveBeenCalled();
+});
+
+it("respects the chosen Codex model on a matched regeneration", async () => {
+  const f = fixture({ modelSource: "provider" }, { ...codex, preferred: "gpt-6.3-astra" });
+  expect(await f.regenerate()).toBe("A new goal");
+  expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-6.3-astra" }));
 });

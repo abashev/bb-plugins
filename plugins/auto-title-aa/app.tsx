@@ -79,7 +79,7 @@ function Configuration() {
     {error && <SettingsListMessage tone="error">{error}</SettingsListMessage>}
     <SettingsListItem
       title="Model source"
-      description="Title checks try the thread's own provider first, then BB Cloud and installed AI plugins. A new thread's first title skips the thread provider."
+      description="Automatic tries the thread provider for checks and matched regenerations, then BB Cloud and compatible plugins. First titles skip the thread provider."
       error={source && !source.status.ready ? source.status.message ?? "Not ready" : undefined}
       control={<InlineSelect label="Model source" value={data.selected} onChange={(value) => void setSource(value)}>
         {!source && <SelectItem value={data.selected}>Unavailable source</SelectItem>}
@@ -95,7 +95,7 @@ function Configuration() {
     />
     <SettingsListItem
       title="Preferred model"
-      description="The model title checks use on each provider. Auto picks the first small model: haiku, mini, flash, nano or small."
+      description="The model title checks use on each provider. Auto recognizes small models including Codex Luna and Claude Haiku."
       control={refresh}
     >
       {data.providers.length === 0 && <SettingsListMessage>No provider is available.</SettingsListMessage>}

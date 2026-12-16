@@ -11,10 +11,12 @@ titles and changes only stale titles.
 - `bb auto-title-aa source <source-id>` selects one. For a title check,
   Automatic starts with a hidden helper on the thread's own provider, then
   tries BB Cloud and compatible installed plugin RPCs. A new thread's
-  first title skips the helper.
+  first title skips the helper. Regenerate title can use it when the title
+  and opening task preview identify one thread. For ambiguous matches or
+  timeouts, use the CLI retitle command with the thread ID.
 - `bb auto-title-aa models` lists each available provider's model for title
   checks; `bb auto-title-aa model <provider-id> <model-id|auto>` sets one.
-  Auto is the first model named haiku, mini, flash, nano or small; a model the
+  Auto recognizes haiku, luna, mini, flash, nano and small. A model the
   thread's machine does not list falls back to Auto.
 - `bb auto-title-aa retitle <thread-id>` explicitly replaces a protected title and
   resumes automatic checks.
