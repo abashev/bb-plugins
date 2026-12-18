@@ -5,7 +5,7 @@ import { createTitleService } from "../title-service";
 import { parseDecision } from "../model";
 import { autoModel, createRoutes, helperEffort, type ModelSettings } from "../routes";
 
-const replace = '{"verdict":"replace","title":"A new goal"}';
+const replace = '{"verdict":"replace","title":"A new goal."}';
 const signal = () => new AbortController().signal;
 const input = '{"title":"Old title","force":true,"messages":["A new goal"]}';
 const target = makeThreadResponse({ id: "target", providerId: "codex", environmentId: "environment", title: "Work on GitHub issue", titleFallback: "Fix Unicode line..." });
@@ -192,25 +192,45 @@ it("respects the chosen Codex model on a matched regeneration", async () => {
 });
 
 const reply = (title: string) => ({ output: JSON.stringify({ verdict: "replace", title }) });
-const long = "Обновить форматирование Maven на open-java-format во всех модулях";
+const long = "Replace the formatter across all Maven modules.";
 
-it("rewrites the full draft twice and picks the shortest complete title, even when it came second", async () => {
+it("accepts a period in position 40 and removes only that period", async () => {
   const f = fixture({}, codex);
-  f.output.mockResolvedValueOnce(reply(long)).mockResolvedValueOnce(reply("Переход на open-java-format"))
-    .mockResolvedValueOnce(reply("Замена форматтера в проекте Maven"));
-  expect(await f.regenerate()).toBe("Переход на open-java-format");
-  expect(f.spawn).toHaveBeenCalledTimes(3);
-  expect(f.spawn.mock.calls[1]?.[0]).toMatchObject({ prompt: expect.stringContaining(long) });
-  expect(f.spawn.mock.calls[2]?.[0]).toMatchObject({ prompt: expect.stringContaining("Переход на open-java-format") });
+  const title = "Node.js " + "x".repeat(31);
+  f.output.mockResolvedValue(reply(title + "."));
+  expect(await f.regenerate()).toBe(title);
+  expect(f.output).toHaveBeenCalledOnce();
 });
 
-it("rephrases dangling endings even below the limit and can choose the third answer", async () => {
+it("asks to shorten the full draft when the period is in position 41", async () => {
   const f = fixture({}, codex);
-  f.output.mockResolvedValueOnce(reply("Обновить форматирование Maven на"))
-    .mockResolvedValueOnce(reply("Заменить Palantir на open-java-format"))
-    .mockResolvedValueOnce(reply("Переход на open-java-format"));
-  expect(await f.routes.complete(input, signal(), target)).toEqual({ verdict: "replace", title: "Переход на open-java-format" });
+  const draft = "x".repeat(40) + ".";
+  f.output.mockResolvedValueOnce(reply(draft)).mockResolvedValueOnce(reply("Fix Node.js setup."));
+  expect(await f.regenerate()).toBe("Fix Node.js setup");
+  expect(f.spawn).toHaveBeenCalledTimes(2);
+  expect(f.spawn.mock.calls[1]?.[0]).toMatchObject({ prompt: expect.stringContaining(draft) });
+});
+
+it("rewrites a missing full stop and an ellipsis, then accepts a complete third answer", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValueOnce(reply("Switch Maven to")).mockResolvedValueOnce(reply("Switch Maven..."))
+    .mockResolvedValueOnce(reply("Switch to open-java-format."));
+  expect(await f.routes.complete(input, signal(), target)).toEqual({ verdict: "replace", title: "Switch to open-java-format" });
   expect(f.remove).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ["更新构建配置。", "更新构建配置"],
+  ["Переход на open-java-format.", "Переход на open-java-format"],
+  ["Build with C++.", "Build with C++"],
+  ["Enable .NET 9.", "Enable .NET 9"],
+  ["e\u0301".repeat(39) + ".", "e\u0301".repeat(39)],
+  ["界".repeat(24) + "。", "界".repeat(24)],
+])("handles full stops without word lists (%s)", async (draft, expected) => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValue(reply(draft));
+  expect(await f.regenerate()).toBe(expected);
+  expect(f.output).toHaveBeenCalledOnce();
 });
 
 it("never saves a clipped title after three failures, even with other providers available", async () => {
@@ -221,19 +241,11 @@ it("never saves a clipped title after three failures, even with other providers 
   expect(f.update).not.toHaveBeenCalled();
 });
 
-it("counts display columns and keeps the shortest complete fallback within BB's limit", async () => {
+it("asks for a shorter sentence when BB would clip the displayed title", async () => {
   const f = fixture({}, codex);
-  f.output.mockResolvedValueOnce(reply("界".repeat(25))).mockResolvedValueOnce(reply("界".repeat(21)))
-    .mockResolvedValueOnce(reply("界".repeat(23)));
-  expect(await f.regenerate()).toBe("界".repeat(21));
-  expect(f.output).toHaveBeenCalledTimes(3);
-});
-
-it("does not spend retries on an already short title", async () => {
-  const f = fixture({}, codex);
-  f.output.mockResolvedValue(reply("界".repeat(20)));
-  expect(await f.regenerate()).toBe("界".repeat(20));
-  expect(f.output).toHaveBeenCalledOnce();
+  f.output.mockResolvedValueOnce(reply("界".repeat(25) + "。")).mockResolvedValueOnce(reply("修复构建。"));
+  expect(await f.regenerate()).toBe("修复构建");
+  expect(f.output).toHaveBeenCalledTimes(2);
 });
 
 it("avoids copying an unfinished sentence when first-title inference is offline", async () => {
@@ -241,7 +253,7 @@ it("avoids copying an unfinished sentence when first-title inference is offline"
   const title = await f.titleService.declaration.complete!(
     "You create concise titles for coding tasks.\n\nTask:\nя вот для треда сделал перегенерить заголовок, а мне выдало ошибку и не могу понять что делать",
     { signal: signal() });
-  expect(title).toBe("Новый тред");
+  expect(title).toBe("New thread");
 });
 
 it.each([false, true])("finishes slow rewrites only while the original title still matches (renamed: %s)", async (renamed) => {
@@ -252,7 +264,7 @@ it.each([false, true])("finishes slow rewrites only while the original title sti
   try {
     let finish!: (result: { output: string }) => void;
     const pending = new Promise<{ output: string }>(resolve => { finish = resolve; });
-    f.output.mockResolvedValueOnce(reply(long)).mockReturnValueOnce(pending).mockResolvedValueOnce(reply("Maven formatting"));
+    f.output.mockResolvedValueOnce(reply(long)).mockReturnValueOnce(pending);
     const title = f.regenerate();
     await vi.waitFor(() => expect(f.output).toHaveBeenCalledTimes(2));
     timeout.abort();
@@ -262,7 +274,7 @@ it.each([false, true])("finishes slow rewrites only while the original title sti
       active: { total: 0, totalCapped: false, results: [] },
       archived: { total: 0, totalCapped: false, results: [] },
     });
-    finish(reply("Change Maven formatting"));
+    finish(reply("Maven formatting."));
     await vi.waitFor(() => expect(f.search).toHaveBeenCalledTimes(2));
     if (renamed) expect(f.update).not.toHaveBeenCalled();
     else expect(f.update).toHaveBeenCalledWith(expect.objectContaining({ threadId: target.id, title: "Maven formatting" }));
@@ -273,16 +285,28 @@ it.each([false, true])("finishes slow rewrites only while the original title sti
 
 it("shares three requests across model failures, fallback sources and rewrites", async () => {
   const f = fixture({}, codex);
-  f.output.mockRejectedValueOnce(new Error("provider unavailable")).mockResolvedValueOnce(reply("Maven setup"));
+  f.output.mockRejectedValueOnce(new Error("provider unavailable")).mockResolvedValueOnce(reply("Maven setup."));
   f.callRpc.mockResolvedValueOnce({ status: 200, body: { text: reply(long).output } });
   expect(await f.regenerate()).toBe("Maven setup");
   expect(f.output).toHaveBeenCalledTimes(2);
   expect(f.callRpc).toHaveBeenCalledTimes(1);
 });
 
-it("keeps a good draft if the final rewrite fails", async () => {
+it("rejects all three drafts if none has a full stop", async () => {
   const f = fixture({ modelSource: "provider" }, codex);
-  f.output.mockResolvedValueOnce(reply(long)).mockResolvedValueOnce(reply("Maven setup"))
-    .mockRejectedValueOnce(new Error("provider unavailable"));
-  expect(await f.regenerate()).toBe("Maven setup");
+  f.output.mockResolvedValue(reply("Incomplete"));
+  await expect(f.regenerate()).rejects.toThrow("current title was kept");
+  expect(f.output).toHaveBeenCalledTimes(3);
+});
+
+it.each([
+  ["更新构建配置。保留现有设置。", "更新构建配置"],
+  ["Update Node.js dependencies. Keep the lockfile.", "Update Node.js dependencies"],
+  ["A draft without a full stop", "New thread"],
+  ["A".repeat(40) + ".", "New thread"],
+])("also applies the sentence rule to the opening task when inference is offline (%s)", async (task, expected) => {
+  const f = fixture({ modelSource: "provider" }, codex);
+  expect(await f.titleService.declaration.complete!(
+    `You create concise titles for coding tasks.\n\nTask:\n${task}`, { signal: signal() },
+  )).toBe(expected);
 });

@@ -40,7 +40,9 @@ For **Regenerate title**, the plugin matches the exact title and the opening tas
 
 ### Title length
 
-The model aims for 24–32 characters with a target of 40 display columns. A short, complete title takes one generation. For an overlong title or a dangling ending such as “на” or “and”, the model sees the complete previous draft and rewrites it. Each check or regeneration allows at most three model requests across all sources. The shortest complete candidate within BB’s 48-column limit wins. If none fits, the plugin keeps the previous title. It never clips model output to fit.
+The model writes one complete sentence in the user’s language. The plugin counts up to 40 visible characters including spaces and the final period. It removes that period and checks that BB can show the title within 48 display columns. This second check matters for wide characters.
+
+If the final period is missing, the draft ends in an ellipsis, or either limit is exceeded, the model gets the full draft and a request to rewrite it more concisely. The first valid sentence wins. Each title check or regeneration allows at most three model requests across all sources. If no draft fits, the current title stays unchanged.
 
 ### Publish a compatible completion RPC
 
@@ -51,7 +53,7 @@ A plugin can opt in by exposing both methods through discoverable plugin RPCs. N
 | `models.list` | `{ scope: "fast_chat" }` | `{ models: [{ id: string, deprecated?: boolean, reasoning?: { supported: boolean, canDisable: boolean } }] }` |
 | `chat.complete` | `{ model: string, scope: "fast_chat", prompt: string, maxTokens: 384, timeoutMs: 8000, reasoningEffort?: "none" }` | `{ text: string }` |
 
-The completion handler must accept plugin callers. A prompt contains bounded human text and asks for one JSON verdict: `{"verdict":"keep","title":null}` or `{"verdict":"replace","title":"New thread title"}`. Extra output fields are allowed. A wrapped JSON object is accepted, but a malformed or ambiguous response never updates a title.
+The completion handler must accept plugin callers. A prompt contains bounded human text and asks for one JSON verdict: `{"verdict":"keep","title":null}` or `{"verdict":"replace","title":"A complete sentence."}`. Return only these fields. A wrapped JSON object is accepted, but a malformed or ambiguous response never updates a title.
 
 ## Title protection and inputs
 

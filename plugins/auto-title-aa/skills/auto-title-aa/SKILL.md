@@ -6,7 +6,9 @@ description: Configure Auto Title AA's title checks, preferred model per provide
 Auto Title AA checks whether a title still fits after the first human message
 and then every ten by default (1, 10, 20…). It keeps fitting or unattributed
 titles and repairs unfinished machine titles. A check uses up to three
-model requests to find the shortest complete title within 48 display columns.
+model requests. It accepts the first sentence that fits in 40 characters
+including its final period and removes the period before saving the title.
+The saved title must also fit within BB’s 48 display columns.
 A matched regeneration can finish in the background after BB stops waiting.
 
 - `bb auto-title-aa sources` lists live model sources and readiness.
