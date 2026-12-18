@@ -1,13 +1,13 @@
 import type { BbPluginApi, PluginAiServiceDeclaration } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { formatTitle } from "./format-title";
-import type { createRoutes } from "./routes";
+import { firstTitle, MAX_WIDTH, titleWidth } from "./format-title";
+import type { createRoutes, Thread } from "./routes";
 
 const CACHE_KEY = "service-titles:v1";
 const MAX_RECEIPTS = 256;
 const MAX_AGE = 7 * 24 * 60 * 60_000;
 const HEADING = "You create concise titles for coding tasks.\n";
-const receiptSchema = z.object({ title: z.string().max(48), at: z.number(), regenerate: z.boolean() });
+const receiptSchema = z.object({ title: z.string().max(500), at: z.number(), regenerate: z.boolean() });
 const receiptsSchema = z.array(receiptSchema).max(MAX_RECEIPTS);
 function deadline<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -54,6 +54,23 @@ export function createTitleService(bb: BbPluginApi, lifetime: AbortSignal, compl
     if (current.title === title && current.titleFallback === match.thread.titleFallback && current.deletedAt === null) return current;
   }
 
+  // Returning the unchanged title releases BB's eight-second service call.
+  // Recheck identity and title before applying a slower result ourselves.
+  async function finishLater(work: ReturnType<typeof complete>, owner: Thread, task: string, signal: AbortSignal) {
+    try {
+      const result = await work;
+      if (!owner.title || result.verdict !== "replace" || result.title === owner.title) return;
+      const latest = await regenerationThread(owner.title, task, signal);
+      signal.throwIfAborted();
+      if (latest?.id !== owner.id) return;
+      await bb.sdk.threads.update({ threadId: owner.id, title: result.title });
+      await remember(result.title, true);
+      bb.log.info(`Auto Title finished delayed regeneration for ${owner.id}`);
+    } catch {
+      if (!lifetime.aborted) bb.log.warn(`Auto Title could not finish delayed regeneration for ${owner.id}`);
+    }
+  }
+
   const declaration: PluginAiServiceDeclaration = {
     id: "auto-title",
     displayName: "Auto Title AA",
@@ -65,21 +82,33 @@ export function createTitleService(bb: BbPluginApi, lifetime: AbortSignal, compl
       const task = body.split(/\n\n(?:Later messages from the user|The agent's latest replies|The thread is currently titled|Write the title)/u, 1)[0] ?? "";
       const later = /\nLater messages from the user[^\n]*:\n([\s\S]*?)(?:\n\n|$)/u.exec(body)?.[1];
       const messages = [task.slice(0, 4000), ...(later?.split("\n").slice(0, 8) ?? []).map((line) => line.slice(0, 600))];
-      // BB allows eight seconds. Leave time to record the result and return it.
-      const active = AbortSignal.any([signal, lifetime, AbortSignal.timeout(current === null ? 3_800 : 7_500)]);
-      const resolveThread = current === null ? undefined : () => regenerationThread(current, task.trim(), active);
+      const timeout = AbortSignal.timeout(current === null ? 3_800 : 7_500);
+      const waiting = AbortSignal.any([signal, lifetime, timeout]);
+      const cancel = new AbortController();
+      const active = AbortSignal.any([signal, lifetime, cancel.signal, AbortSignal.timeout(60_000)]);
+      let owner: Thread | undefined;
+      const resolveThread = current === null ? undefined : async () => {
+        owner = await regenerationThread(current, task.trim(), waiting);
+        return owner;
+      };
+      const work = complete(JSON.stringify({ title: current, force: true, messages }), active, resolveThread);
       let title: string;
       try {
-        const decision = await deadline(complete(JSON.stringify({ title: current, force: true, messages }), active, resolveThread), active);
+        const decision = await deadline(work, waiting);
         title = decision.verdict === "replace" ? decision.title : "";
         if (!title) throw new Error("No valid replacement title");
         if (title === current) return title; // A same-text result provides no evidence of a write.
       } catch {
         signal.throwIfAborted();
         lifetime.throwIfAborted();
+        if (timeout.aborted && owner && current && titleWidth(current) <= MAX_WIDTH) {
+          void finishLater(work, owner, task.trim(), active);
+          return current;
+        }
+        cancel.abort();
         if (current !== null) throw new Error("Auto Title could not regenerate the title; the current title was kept. Try bb auto-title-aa retitle <thread-id> for a direct provider check.");
-        title = formatTitle(task) || "New thread";
-        bb.log.warn("Auto Title used task text as a fallback title");
+        title = firstTitle(task);
+        bb.log.warn("Auto Title used a fallback title");
       }
       try {
         await remember(title, current !== null);

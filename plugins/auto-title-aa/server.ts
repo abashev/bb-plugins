@@ -2,6 +2,7 @@ import { cliCommand, defineCli, PluginCliError, type BbPluginApi } from "@get-bb
 import { checkpoint, DEFAULT_INTERVAL, humanMessages, intervalSchema, stateSchema, type State } from "./counting";
 import { autoModel, createRoutes } from "./routes";
 import { preferenceContract, sourceContract, sourceId, type ProviderPreference } from "./contracts";
+import { incomplete, placeholder, TARGET_WIDTH, titleWidth } from "./format-title";
 import { createTitleService } from "./title-service";
 import { createTitleContext, titleMessages } from "./title-context";
 
@@ -110,7 +111,9 @@ export default function plugin(bb: BbPluginApi) {
     for await (const row of requests(threadId, 0, state.sequence)) {
       for (const text of titleMessages(row)) context.add(text);
     }
-    const input = context.payload(current.title ?? current.titleFallback, force || current.title === null);
+    const needsReplacement = current.title === null || placeholder(current.title)
+      || incomplete(current.title) || titleWidth(current.title) > TARGET_WIDTH;
+    const input = context.payload(current.title ?? current.titleFallback, force || needsReplacement);
     if (!input) return null;
     const decision = await routes.complete(input, signal, current);
     if (decision.verdict === "keep") {

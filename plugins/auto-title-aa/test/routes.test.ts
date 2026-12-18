@@ -30,10 +30,12 @@ function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: strin
     active: { total: 1, totalCapped: false, results: [{ thread: target }] },
     archived: { total: 0, totalCapped: false, results: [] },
   }));
+  const output = vi.fn(async () => ({ output: replace }));
+  const update = vi.fn(async ({ title }: { title: string }) => ({ ...target, title }));
   const sdk = {
     plugins: { experimental_discoverRpc: async () => plugins.flatMap((pluginId) => ["chat.complete", "models.list"].map((method) => ({ pluginId, method, displayName: pluginId }))), callRpc },
     system: { aiServices }, environments: { get: async () => ({ hostId: "host" }) }, providers: { list: async () => [{ id: target.providerId, available: true, capabilities: { permissionModes: options.modes ?? ["full"] } }], models: async () => ({ models: (options.models ?? ["large", "test-mini"]).map((id) => ({ id })) }) },
-    threads: { spawn, stop, search, delete: remove, get: async ({ threadId }: { threadId: string }) => threadId === target.id ? target : { status: "idle", deletedAt: null }, output: async () => ({ output: replace }) },
+    threads: { spawn, stop, search, delete: remove, get: async ({ threadId }: { threadId: string }) => threadId === target.id ? target : { status: "idle", deletedAt: null }, output, update },
   };
   const api = { storage: { kv: { get: vi.fn(), set: vi.fn() } }, pluginId: "auto-title", sdk, log: { info: vi.fn(), warn: vi.fn() } } as unknown as BbPluginApi;
   const routes = createRoutes(api, async () => ({ modelSource: "automatic", ...settings }), async () => options.preferred);
@@ -42,7 +44,7 @@ function fixture(settings: Partial<ModelSettings> = {}, options: { modes?: strin
     `You create concise titles for coding tasks.\n\nTask:\n${task}\n\nThe thread is currently titled "Work on GitHub issue". If that title still describes the task as it stands, reply with it unchanged.`,
     { signal: signal() },
   );
-  return { routes, calls, callRpc, spawn, stop, remove, search, regenerate };
+  return { routes, calls, callRpc, spawn, stop, remove, search, regenerate, output, update, titleService };
 }
 
 it("tries Cloud and ranked ready plugins in order, skipping self and failures", async () => {
@@ -187,4 +189,100 @@ it("respects the chosen Codex model on a matched regeneration", async () => {
   const f = fixture({ modelSource: "provider" }, { ...codex, preferred: "gpt-6.3-astra" });
   expect(await f.regenerate()).toBe("A new goal");
   expect(f.spawn).toHaveBeenCalledWith(expect.objectContaining({ model: "gpt-6.3-astra" }));
+});
+
+const reply = (title: string) => ({ output: JSON.stringify({ verdict: "replace", title }) });
+const long = "Обновить форматирование Maven на open-java-format во всех модулях";
+
+it("rewrites the full draft twice and picks the shortest complete title, even when it came second", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValueOnce(reply(long)).mockResolvedValueOnce(reply("Переход на open-java-format"))
+    .mockResolvedValueOnce(reply("Замена форматтера в проекте Maven"));
+  expect(await f.regenerate()).toBe("Переход на open-java-format");
+  expect(f.spawn).toHaveBeenCalledTimes(3);
+  expect(f.spawn.mock.calls[1]?.[0]).toMatchObject({ prompt: expect.stringContaining(long) });
+  expect(f.spawn.mock.calls[2]?.[0]).toMatchObject({ prompt: expect.stringContaining("Переход на open-java-format") });
+});
+
+it("rephrases dangling endings even below the limit and can choose the third answer", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValueOnce(reply("Обновить форматирование Maven на"))
+    .mockResolvedValueOnce(reply("Заменить Palantir на open-java-format"))
+    .mockResolvedValueOnce(reply("Переход на open-java-format"));
+  expect(await f.routes.complete(input, signal(), target)).toEqual({ verdict: "replace", title: "Переход на open-java-format" });
+  expect(f.remove).toHaveBeenCalledTimes(3);
+});
+
+it("never saves a clipped title after three failures, even with other providers available", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValue(reply(long));
+  await expect(f.regenerate()).rejects.toThrow("current title was kept");
+  expect(f.calls).toEqual(["provider", "provider", "provider"]);
+  expect(f.update).not.toHaveBeenCalled();
+});
+
+it("counts display columns and keeps the shortest complete fallback within BB's limit", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValueOnce(reply("界".repeat(25))).mockResolvedValueOnce(reply("界".repeat(21)))
+    .mockResolvedValueOnce(reply("界".repeat(23)));
+  expect(await f.regenerate()).toBe("界".repeat(21));
+  expect(f.output).toHaveBeenCalledTimes(3);
+});
+
+it("does not spend retries on an already short title", async () => {
+  const f = fixture({}, codex);
+  f.output.mockResolvedValue(reply("界".repeat(20)));
+  expect(await f.regenerate()).toBe("界".repeat(20));
+  expect(f.output).toHaveBeenCalledOnce();
+});
+
+it("avoids copying an unfinished sentence when first-title inference is offline", async () => {
+  const f = fixture({ modelSource: "provider" }, codex);
+  const title = await f.titleService.declaration.complete!(
+    "You create concise titles for coding tasks.\n\nTask:\nя вот для треда сделал перегенерить заголовок, а мне выдало ошибку и не могу понять что делать",
+    { signal: signal() });
+  expect(title).toBe("Новый тред");
+});
+
+it.each([false, true])("finishes slow rewrites only while the original title still matches (renamed: %s)", async (renamed) => {
+  const f = fixture({}, codex);
+  const timeout = new AbortController();
+  const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+  const clock = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => ms === 7500 ? timeout.signal : nativeTimeout(ms));
+  try {
+    let finish!: (result: { output: string }) => void;
+    const pending = new Promise<{ output: string }>(resolve => { finish = resolve; });
+    f.output.mockResolvedValueOnce(reply(long)).mockReturnValueOnce(pending).mockResolvedValueOnce(reply("Maven formatting"));
+    const title = f.regenerate();
+    await vi.waitFor(() => expect(f.output).toHaveBeenCalledTimes(2));
+    timeout.abort();
+    expect(await title).toBe(target.title);
+    expect(f.update).not.toHaveBeenCalled();
+    if (renamed) f.search.mockResolvedValue({
+      active: { total: 0, totalCapped: false, results: [] },
+      archived: { total: 0, totalCapped: false, results: [] },
+    });
+    finish(reply("Change Maven formatting"));
+    await vi.waitFor(() => expect(f.search).toHaveBeenCalledTimes(2));
+    if (renamed) expect(f.update).not.toHaveBeenCalled();
+    else expect(f.update).toHaveBeenCalledWith(expect.objectContaining({ threadId: target.id, title: "Maven formatting" }));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("shares three requests across model failures, fallback sources and rewrites", async () => {
+  const f = fixture({}, codex);
+  f.output.mockRejectedValueOnce(new Error("provider unavailable")).mockResolvedValueOnce(reply("Maven setup"));
+  f.callRpc.mockResolvedValueOnce({ status: 200, body: { text: reply(long).output } });
+  expect(await f.regenerate()).toBe("Maven setup");
+  expect(f.output).toHaveBeenCalledTimes(2);
+  expect(f.callRpc).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a good draft if the final rewrite fails", async () => {
+  const f = fixture({ modelSource: "provider" }, codex);
+  f.output.mockResolvedValueOnce(reply(long)).mockResolvedValueOnce(reply("Maven setup"))
+    .mockRejectedValueOnce(new Error("provider unavailable"));
+  expect(await f.regenerate()).toBe("Maven setup");
 });

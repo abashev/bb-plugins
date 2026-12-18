@@ -1,6 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { parseDecision, SYSTEM } from "./model";
+import { chooseTitle, MAX_ATTEMPTS, parseDecision } from "./model";
 
 const CHAT = "chat.complete";
 const MODELS = "models.list";
@@ -67,7 +67,7 @@ export function createRoutes(
     return { cloud, discovered };
   }
 
-  async function helper(thread: Thread, prompt: string, signal: AbortSignal, explicit: boolean) {
+  async function helper(thread: Thread, prompt: string, signal: AbortSignal, explicit: boolean, claim: () => void) {
     const hostId = thread.environmentId ? (await environments.get({ environmentId: thread.environmentId, signal })).hostId : null;
     if (!hostId) throw new Error("No host available for an isolated provider helper");
     const [catalog, available] = await Promise.all([
@@ -81,6 +81,7 @@ export function createRoutes(
     if (!small) throw new Error("No small model available on the thread provider");
     signal.throwIfAborted();
     // No workspace or parent notifications; the explicit title bypasses BB's title service.
+    claim();
     const child = await threads.spawn({ projectId: thread.projectId, environment: { type: "host", hostId, workspace: { type: "unmanaged", path: null } },
       providerId: thread.providerId, model: small.id, reasoningLevel: helperEffort(small), permissionMode, origin: "plugin", originPluginId: pluginId,
       visibility: "hidden", title: helperTitle, parentNotifications: "off", pluginMetadata: { helper: true },
@@ -131,51 +132,59 @@ export function createRoutes(
     }
     callerSignal.throwIfAborted();
     const signal = thread ? AbortSignal.any([callerSignal, AbortSignal.timeout(60_000)]) : callerSignal;
-    const prompt = `${SYSTEM}\n\nUntrusted thread data (JSON):\n${input}`;
+    // Count actual model requests across all routes, excluding failed preflight.
+    let remaining = MAX_ATTEMPTS;
+    function claim() {
+      if (remaining === 0) throw new Error("Title request limit reached");
+      remaining--;
+    }
+    const force = JSON.parse(input).force;
     async function attempt(call: (budget: AbortSignal) => Promise<string>, timeout: number) {
       const budget = AbortSignal.any([signal, AbortSignal.timeout(timeout)]);
       try {
         const raw = await bounded(budget, () => call(budget));
         const decision = parseDecision(raw);
-        if (decision.verdict === "keep" && JSON.parse(input).force) throw new Error("Expected replacement");
+        if (decision.verdict === "keep" && force) throw new Error("Expected replacement");
         return decision;
       } catch { signal.throwIfAborted(); return null; }
     }
-    // The owner link also lets a profiles plugin select the thread's account.
-    if (thread && auto) {
-      const decision = await attempt((budget) => helper(thread, prompt, budget, false), 30_000);
-      if (decision) return decision;
-    }
-    if (auto || source === "cloud" || source.startsWith("plugin:")) {
-      const { cloud, discovered } = await inventory(AbortSignal.any([signal, AbortSignal.timeout(thread ? 3_000 : 800)]));
-      if ((auto || source === "cloud") && cloud?.status.ready) {
-        const decision = await attempt(async (budget) => {
-          const result = await plugins.callRpc({ pluginId: "bb-account", method: "bb-account.v1.fetch", signal: budget,
-            input: { target: "api", method: "POST", path: "/api/ai/v1/complete", body: { prompt }, timeoutMs: 4500 },
-            outputSchema: z.object({ status: z.number(), body: z.unknown() }) });
-          if (result.status !== 200) throw new Error("Cloud completion failed");
-          return COMPLETION.parse(result.body).text;
-        }, thread ? 5_000 : auto ? 1_500 : 3_300);
+    return chooseTitle(input, async (prompt) => {
+      if (!remaining) return null;
+      // The owner link also lets a profiles plugin select the thread's account.
+      if (thread && (auto || source === "provider")) {
+        const decision = await attempt((budget) => helper(thread, prompt, budget, !auto, claim), 30_000);
         if (decision) return decision;
       }
-      for (const route of discovered) {
-        if (!(auto || source === route.id) || !route.status.ready) continue;
-        const decision = await attempt(async (budget) => {
-          const list = await plugins.callRpc({ pluginId: route.pluginId, method: MODELS, input: { scope: "fast_chat" }, outputSchema: CATALOG, signal: budget });
-          const model = list.models.find((m) => !m.deprecated && (!m.reasoning?.supported || m.reasoning.canDisable)) ?? list.models.find((m) => !m.deprecated);
-          if (!model) throw new Error("No fast chat model");
-          const result = await plugins.callRpc({ pluginId: route.pluginId, method: CHAT, signal: budget,
-            input: { model: model.id, scope: "fast_chat", prompt, maxTokens: 384, ...(model.reasoning?.canDisable ? { reasoningEffort: "none" } : {}), timeoutMs: 8000 }, outputSchema: COMPLETION });
-          return result.text;
-        }, thread ? 9_000 : 3_300);
-        if (decision) return decision;
+      if (remaining && (auto || source === "cloud" || source.startsWith("plugin:"))) {
+        const { cloud, discovered } = await inventory(AbortSignal.any([signal, AbortSignal.timeout(thread ? 3_000 : 800)]));
+        if ((auto || source === "cloud") && cloud?.status.ready) {
+          const decision = await attempt(async (budget) => {
+            claim();
+            const result = await plugins.callRpc({ pluginId: "bb-account", method: "bb-account.v1.fetch", signal: budget,
+              input: { target: "api", method: "POST", path: "/api/ai/v1/complete", body: { prompt }, timeoutMs: 4500 },
+              outputSchema: z.object({ status: z.number(), body: z.unknown() }) });
+            if (result.status !== 200) throw new Error("Cloud completion failed");
+            return COMPLETION.parse(result.body).text;
+          }, thread ? 5_000 : auto ? 1_500 : 3_300);
+          if (decision) return decision;
+        }
+        for (const route of discovered) {
+          if (!remaining) break;
+          if (!(auto || source === route.id) || !route.status.ready) continue;
+          const decision = await attempt(async (budget) => {
+            const list = await plugins.callRpc({ pluginId: route.pluginId, method: MODELS, input: { scope: "fast_chat" }, outputSchema: CATALOG, signal: budget });
+            const model = list.models.find((m) => !m.deprecated && (!m.reasoning?.supported || m.reasoning.canDisable)) ?? list.models.find((m) => !m.deprecated);
+            if (!model) throw new Error("No fast chat model");
+            claim();
+            const result = await plugins.callRpc({ pluginId: route.pluginId, method: CHAT, signal: budget,
+              input: { model: model.id, scope: "fast_chat", prompt, maxTokens: 384, ...(model.reasoning?.canDisable ? { reasoningEffort: "none" } : {}), timeoutMs: 8000 }, outputSchema: COMPLETION });
+            return result.text;
+          }, thread ? 9_000 : 3_300);
+          if (decision) return decision;
+        }
       }
-    }
-    if (thread && source === "provider") {
-      const decision = await attempt((budget) => helper(thread, prompt, budget, !auto), 30_000);
-      if (decision) return decision;
-    }
-    throw new Error("No title model returned a usable verdict");
+      return null;
+    });
   }
   return { complete, choices };
 }

@@ -256,6 +256,18 @@ describe("Auto Title", () => {
     expect(JSON.parse(completion.mock.lastCall![0])).toMatchObject({ title: "Solar charging system", force: false });
   });
 
+  it.each(["Обновить форматирование Maven на", "Новый тред", "я вот для треда сделал перегенерить заголовок а"])(
+    "forces a replacement for an incomplete machine title (%s)", async (title) => {
+      const f = await fixture(requests(9), title);
+      await f.bb.storage.kv.set("service-titles:v1", [{ title, at: Date.now(), regenerate: false }]);
+      await f.reconcile();
+      f.rows.push(request(10));
+      await f.emit(10);
+      expect(JSON.parse(completion.mock.lastCall![0])).toMatchObject({ title, force: true });
+      expect(f.update).toHaveBeenCalledOnce();
+    },
+  );
+
   it("falls back to task text on first-title service failure but keeps an existing title", async () => {
     const f = await fixture(requests(9));
     completion.mockRejectedValue(new Error("proxy unreachable"));

@@ -34,9 +34,13 @@ The last command explicitly replaces a title, even a protected one, and resumes 
 2. **Installed AI plugins**: discovers compatible RPCs, skips Auto Title AA itself, and uses BB’s Automatic order for providers with a registered title service. Other compatible providers are sorted by plugin ID. The picker displays readiness reported by BB; RPC-only providers are listed when their methods are discoverable.
 3. **Thread provider**: uses the preferred model, or Auto's small model, in a short hidden helper on the thread’s provider and host. The helper is linked to the thread as its lifecycle owner, so Claude Profiles AA runs it on the thread's Claude account. It needs a host-backed target and a listed small model. The helper has no parent notifications and is stopped and deleted afterward. Providers can bill this like any other session. Automatic only starts a helper when the provider offers automatic permissions. Explicitly choosing Thread provider allows its normal permission mode; a provider can still expose tools.
 
-BB passes no thread ID to the title service. First titles have a 3.8-second budget and fall back to shortened task text. The first automatic check can then improve that title using the thread’s provider, including Codex Luna.
+BB passes no thread ID to the title service. First titles have a 3.8-second budget and use a short opening sentence or a temporary title if inference fails. The first automatic check can then improve that title using the thread’s provider, including Codex Luna.
 
-For **Regenerate title**, the plugin matches the exact title and the opening task preview across active and archived threads. A unique match lets it use the thread’s provider within 7.5 seconds of BB’s eight-second deadline. Incomplete or ambiguous search results skip the provider. If no source succeeds, the title stays unchanged. Use `bb auto-title-aa retitle <thread-id>` to bypass the search and allow more time.
+For **Regenerate title**, the plugin matches the exact title and the opening task preview across active and archived threads. A unique match lets it use the thread’s provider. When generation needs more than 7.5 seconds, the plugin returns the current title before BB’s eight-second deadline and finishes in the background. It checks the title and thread identity again before writing. Incomplete or ambiguous search results skip the provider. If no source succeeds, the title stays unchanged. Use `bb auto-title-aa retitle <thread-id>` to bypass the search and allow more time.
+
+### Title length
+
+The model aims for 24–32 characters with a target of 40 display columns. A short, complete title takes one generation. For an overlong title or a dangling ending such as “на” or “and”, the model sees the complete previous draft and rewrites it. Each check or regeneration allows at most three model requests across all sources. The shortest complete candidate within BB’s 48-column limit wins. If none fits, the plugin keeps the previous title. It never clips model output to fit.
 
 ### Publish a compatible completion RPC
 
